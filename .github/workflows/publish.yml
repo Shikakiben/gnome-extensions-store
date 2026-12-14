@@ -15,6 +15,9 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    # GitHub Pages needs a public repository on a free organization plan, so
+    # publishing waits until the repository is made public.
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
