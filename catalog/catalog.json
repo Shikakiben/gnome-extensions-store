@@ -1,0 +1,8 @@
+{
+  "name": "GNOME Extensions Store catalog",
+  "submit_url": "https://github.com/tuna-os/gnome-extensions-store/issues/new?template=submit-extension.yml",
+  "sections": [
+    {"id": "featured", "title": "Featured", "style": "banner", "uuids": []},
+    {"id": "picks", "title": "Picked by Reviewers", "style": "grid", "uuids": []}
+  ]
+}

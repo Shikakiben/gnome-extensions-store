@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GNOME Extensions Store catalog</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fafafb; --card: #fff; --fg: #1e1e22; --dim: #6a6a72; --accent: #3584e4; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #222226; --card: #2e2e32; --fg: #eee; --dim: #a0a0a8; } }
+  body { margin: 0; font: 15px/1.5 Cantarell, "Inter", system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  header, main { max-width: 1040px; margin: 0 auto; padding: 24px; }
+  header p { color: var(--dim); max-width: 640px; }
+  .btn { display: inline-block; padding: 8px 18px; border-radius: 99px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }
+  .btn.flat { background: transparent; color: var(--accent); border: 1px solid currentColor; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px; }
+  .card { background: var(--card); border-radius: 14px; overflow: hidden; box-shadow: 0 1px 3px #0002; display: flex; flex-direction: column; }
+  .card img { width: 100%; aspect-ratio: 16/9; object-fit: cover; background: #0001; }
+  .card div { padding: 14px 16px; flex: 1; display: flex; flex-direction: column; gap: 6px; }
+  .card h2 { margin: 0; font-size: 17px; }
+  .card p { margin: 0; color: var(--dim); flex: 1; }
+  .meta { font-size: 13px; color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>GNOME Extensions Store catalog</h1>
+  <p>Every extension here was read by a catalog reviewer at an exact commit, and every download is checked against its sha256 before it's installed.
+     Open one in the GNOME Extensions Store app to install it.</p>
+  <a class="btn" id="add">Add This Catalog to the App</a>
+  <a class="btn flat" id="submit">Submit an Extension</a>
+</header>
+<main><div class="grid" id="list"></div></main>
+<script>
+"use strict";
+const base = new URL("index.json", location.href);
+document.getElementById("add").href = "gnome-extensions-store://catalog?url=" + encodeURIComponent(base.href);
+const el = (tag, props = {}, kids = []) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+fetch(base).then(r => r.json()).then(cat => {
+  if (cat.submit_url && cat.submit_url.startsWith("https://")) document.getElementById("submit").href = cat.submit_url;
+  const list = document.getElementById("list");
+  for (const e of cat.extensions || []) {
+    const shot = (e.screenshots || [])[0];
+    const rel = (e.releases || []).at(-1) || {};
+    const kids = [];
+    if (shot) kids.push(el("img", { src: new URL(shot.url, base).href, alt: shot.caption || e.name, loading: "lazy" }));
+    kids.push(el("div", {}, [
+      el("h2", { textContent: e.name }),
+      el("p", { textContent: e.summary || "" }),
+      el("span", { className: "meta", textContent: [e.author, rel.shell_versions && rel.shell_versions.length ? "GNOME " + rel.shell_versions.join(", ") : ""].filter(Boolean).join(" · ") }),
+      el("a", { className: "btn", href: "gnome-extensions-store://extension/" + encodeURIComponent(e.uuid), textContent: "Open in App" }),
+    ]));
+    list.append(el("article", { className: "card" }, kids));
+  }
+  if (!list.children.length) list.append(el("p", { textContent: "No extensions yet. Be the first to submit one." }));
+});
+</script>
+</body>
+</html>

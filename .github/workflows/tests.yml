@@ -1,0 +1,28 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install validators
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends desktop-file-utils appstream libglib2.0-bin
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Check the example extension
+        run: python -m extstore.review tests/fixtures/hello-extension
+      - name: Validate data files
+        run: |
+          desktop-file-validate data/org.tunaos.ExtensionsStore.desktop
+          appstreamcli validate --no-net data/org.tunaos.ExtensionsStore.metainfo.xml
+          glib-compile-schemas --strict --dry-run data/
+      - name: Validate catalog entries
+        run: python tools/catalog.py build --out /tmp/site --strict

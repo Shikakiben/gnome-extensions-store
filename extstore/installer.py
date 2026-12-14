@@ -244,7 +244,12 @@ def pack_dir(ext_root: Path, dest_zip: Path) -> Path:
                 full = Path(dirpath) / fn
                 if full.is_symlink():
                     continue
-                zf.write(full, str(full.relative_to(ext_root)))
+                # Fixed timestamps and modes so the same commit always packs
+                # to the same bytes, and so the same checksum.
+                info = zipfile.ZipInfo(str(full.relative_to(ext_root)), date_time=(1980, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = 0o644 << 16
+                zf.writestr(info, full.read_bytes())
     return dest_zip
 
 

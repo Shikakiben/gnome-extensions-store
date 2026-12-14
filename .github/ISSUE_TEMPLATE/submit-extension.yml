@@ -1,0 +1,64 @@
+name: Submit an extension
+description: Add your GNOME Shell extension, or a new version of it, to the GNOME Extensions Store catalog.
+title: "Submit: "
+labels: ["submission"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fill this in, or use **Submit an Extension** in the app, which checks your code first and fills this form for you.
+        A bot fetches your code at the exact commit, runs the automatic checks and opens a pull request. A catalog maintainer then reads the code before it's listed. No extensions.gnome.org account is needed.
+  - type: input
+    id: repository
+    attributes:
+      label: Repository
+      description: Public https link to the git repository (GitHub, GitLab, Codeberg, SourceHut or any git server).
+      placeholder: https://github.com/you/your-extension
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: The full 40-character commit id to publish. Reviewers read exactly this code.
+    validations:
+      required: true
+  - type: input
+    id: folder
+    attributes:
+      label: Folder inside the repository
+      description: Leave empty if metadata.json is at the top of the repository.
+  - type: input
+    id: summary
+    attributes:
+      label: One-line summary
+    validations:
+      required: true
+  - type: input
+    id: license
+    attributes:
+      label: License
+      description: SPDX id, for example GPL-2.0-or-later.
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options: [Appearance, Panel, Windows, Workspaces, Productivity, Media, Notifications, System, Accessibility, Fun, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: One https link per line to a PNG, JPEG or WebP image. The first one is the banner. The catalog keeps its own copy.
+    validations:
+      required: true
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Before you submit
+      options:
+        - label: I wrote this extension or I'm allowed to submit it, and its license lets the catalog redistribute it.
+          required: true

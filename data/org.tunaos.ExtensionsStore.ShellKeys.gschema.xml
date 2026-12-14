@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Inside Flatpak the host's org.gnome.shell schema isn't installed, so this
+     shim describes the two keys the store writes. It is always used with the
+     path /org/gnome/shell/, so it reads and writes GNOME Shell's own values. -->
+<schemalist>
+  <schema id="org.tunaos.ExtensionsStore.ShellKeys">
+    <key name="enabled-extensions" type="as">
+      <default>[]</default>
+    </key>
+    <key name="disabled-extensions" type="as">
+      <default>[]</default>
+    </key>
+    <key name="disable-user-extensions" type="b">
+      <default>false</default>
+    </key>
+  </schema>
+</schemalist>

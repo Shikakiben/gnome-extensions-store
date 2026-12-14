@@ -1,0 +1,61 @@
+{
+  "id": "org.tunaos.ExtensionsStore",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "49",
+  "sdk": "org.gnome.Sdk",
+  "command": "gnome-extensions-store",
+  "finish-args": [
+    "--share=network",
+    "--share=ipc",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--device=dri",
+    "--talk-name=org.gnome.Shell.Extensions",
+    "--filesystem=xdg-data/gnome-shell/extensions:create",
+    "--filesystem=xdg-data/gnome-shell/extension-updates:create",
+    "--filesystem=xdg-run/dconf",
+    "--filesystem=~/.config/dconf:ro",
+    "--talk-name=ca.desrt.dconf",
+    "--env=DCONF_USER_CONFIG_DIR=.config/dconf",
+    "--env=GSETTINGS_BACKEND=dconf"
+  ],
+  "cleanup": [
+    "/include",
+    "/lib/pkgconfig",
+    "/share/man",
+    "*.a",
+    "*.la"
+  ],
+  "modules": [
+    {
+      "name": "git",
+      "buildsystem": "simple",
+      "build-commands": [
+        "make -j$FLATPAK_BUILDER_N_JOBS prefix=/app NO_PERL=1 NO_TCLTK=1 NO_GETTEXT=1 NO_PYTHON=1 INSTALL_SYMLINKS=1 install"
+      ],
+      "cleanup": [
+        "/share/git-core/templates",
+        "/share/gitweb",
+        "/libexec/git-core/git-gui*",
+        "/libexec/git-core/git-citool"
+      ],
+      "sources": [
+        {
+          "type": "git",
+          "url": "https://github.com/git/git.git",
+          "tag": "v2.47.1"
+        }
+      ]
+    },
+    {
+      "name": "gnome-extensions-store",
+      "buildsystem": "meson",
+      "sources": [
+        {
+          "type": "dir",
+          "path": ".."
+        }
+      ]
+    }
+  ]
+}

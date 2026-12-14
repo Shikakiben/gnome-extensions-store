@@ -9,13 +9,11 @@ import urllib.parse
 from gi.repository import Adw, Gio, Gtk, Pango
 
 from .. import installer, links, net, review
-from ..model import shell_matches
+from ..model import CATEGORIES, shell_matches
 from ..sources import gitsource
 from .widgets import loading_page
 
 DEFAULT_SUBMIT_REPO = "https://github.com/tuna-os/gnome-extensions-store"
-CATEGORIES = ["Appearance", "Panel", "Workspaces", "Windows", "Productivity", "System", "Accessibility",
-              "Media", "Notifications", "Fun"]
 
 
 def _findings_group(rep: review.Report, title="Automatic code checks") -> Adw.PreferencesGroup:
@@ -406,7 +404,7 @@ class SubmitDialog(Adw.Dialog):
             "title": f"Submit: {e['name']} ({e['uuid']})",
             "repository": e["source"]["git"],
             "commit": e["source"]["commit"],
-            "subdir": e["source"]["subdir"],
+            "folder": e["source"]["subdir"],
             "summary": e["summary"],
             "license": e["license"],
             "category": e["categories"][0],

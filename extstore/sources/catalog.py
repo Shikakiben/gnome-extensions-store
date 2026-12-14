@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Extensions Store catalogs: a static index.json anyone can host (the project's
+"""GNOME Extensions Store catalogs: a static index.json anyone can host (the project's
 own is built by CI in this repository and served from GitHub Pages).
 
 Format (version 1), see docs/catalog-format.md:
@@ -58,7 +58,7 @@ def _abs(base: str, u: str) -> str:
 
 def parse(data: dict, url: str, name: str = "") -> Catalog:
     if not isinstance(data, dict) or data.get("format") != 1:
-        raise CatalogError(f"{url} isn't a Extensions Store catalog (format 1).")
+        raise CatalogError(f"{url} isn't a GNOME Extensions Store catalog (format 1).")
     cat = Catalog(name=str(data.get("name") or name or url), url=url,
                   submit_url=str(data.get("submit_url", "")))
     for e in data.get("extensions", []):

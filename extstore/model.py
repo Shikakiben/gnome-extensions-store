@@ -124,3 +124,8 @@ def version_key(v: str):
     for part in re.split(r"[.\-]", str(v)):
         out.append((0, int(part)) if part.isdigit() else (1, part))
     return out
+
+
+# Categories offered when submitting; the issue form lists the same ones.
+CATEGORIES = ["Appearance", "Panel", "Windows", "Workspaces", "Productivity", "Media",
+              "Notifications", "System", "Accessibility", "Fun", "Other"]

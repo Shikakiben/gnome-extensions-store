@@ -1,0 +1,10 @@
+#!@PYTHON@
+import os
+import sys
+
+sys.path.insert(1, "@pkgdatadir@")
+os.environ.setdefault("EXTSTORE_DATADIR", "@datadir@")
+
+from extstore.app import main  # noqa: E402
+
+sys.exit(main())

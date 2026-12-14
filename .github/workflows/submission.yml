@@ -1,0 +1,69 @@
+name: Extension submission
+# Runs when someone opens or edits a submission issue. It only fetches and
+# reads the submitted code; it never runs it. Everything from the issue is
+# passed through files and environment variables, never pasted into a script.
+on:
+  issues:
+    types: [opened, edited]
+concurrency:
+  group: submission-${{ github.event.issue.number }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+jobs:
+  check:
+    if: contains(github.event.issue.labels.*.name, 'submission')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check the submitted code
+        run: |
+          printf '%s' "$ISSUE_BODY" > "$RUNNER_TEMP/body.md"
+          python tools/catalog.py submission --issue-body "$RUNNER_TEMP/body.md" --author "$ISSUE_AUTHOR" > "$RUNNER_TEMP/result.json"
+          cat "$RUNNER_TEMP/result.json"
+      - name: Report and open a pull request
+        run: |
+          R="$RUNNER_TEMP/result.json"
+          C="$RUNNER_TEMP/comment.md"
+          if [ -n "$(jq -r '.error // empty' "$R")" ]; then
+            { echo "The submission couldn't be checked:"; echo; jq -r '.error' "$R"; echo; echo "Edit the issue to try again."; } > "$C"
+            gh issue comment "$ISSUE" --body-file "$C"
+            exit 0
+          fi
+          { echo "### Automatic checks"; echo; jq -r '.report' "$R"; echo; } > "$C"
+          if [ "$(jq -r '.ok' "$R")" != "true" ]; then
+            echo "Fix the problems marked ❌, push a new commit and edit the issue with its id." >> "$C"
+            gh issue comment "$ISSUE" --body-file "$C"
+            exit 0
+          fi
+          BRANCH="submission/$ISSUE"
+          NAME="$(jq -r '.name' "$R")"
+          VERSION="$(jq -r '.version' "$R")"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add catalog/extensions
+          git commit -m "Catalog: $NAME $VERSION (submission #$ISSUE)"
+          git push --force origin "$BRANCH"
+          { echo "Closes #$ISSUE"; echo; echo "Submitted by @$ISSUE_AUTHOR."; echo; cat "$C"; echo;
+            echo "### Reviewer"; echo;
+            echo "- [ ] Read every file at the pinned commit";
+            echo "- [ ] Screenshots show the extension";
+            echo "- [ ] Set \`review.status\` to \`reviewed\` with your GitHub name and today's date, then merge"; } > "$RUNNER_TEMP/pr.md"
+          if gh pr view "$BRANCH" --json number >/dev/null 2>&1; then
+            gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/pr.md"
+          else
+            gh pr create --head "$BRANCH" --title "Catalog: $NAME $VERSION" --body-file "$RUNNER_TEMP/pr.md" --label submission
+          fi
+          echo "All checks passed. A maintainer will read the code in the pull request linked above." >> "$C"
+          gh issue comment "$ISSUE" --body-file "$C"
