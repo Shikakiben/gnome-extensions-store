@@ -5,7 +5,7 @@ own is built by CI in this repository and served from GitHub Pages).
 Format (version 1), see docs/catalog-format.md:
 {
   "format": 1,
-  "name": "Extensions Store catalog",
+  "name": "GNOME Extensions Store catalog",
   "sections": [{"id": "featured", "title": "...", "style": "banner", "uuids": [...]}],
   "extensions": [{
      "uuid": "...", "name": "...", "summary": "...", "description": "...",

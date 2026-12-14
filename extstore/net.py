@@ -42,7 +42,8 @@ def run_async(fn, callback=None, *args, **kwargs):
         try:
             from gi.repository import GLib
 
-            GLib.idle_add(lambda: (callback(res, err), False)[1])
+            # Default priority: an animating spinner can starve idle-priority sources.
+            GLib.idle_add(lambda: (callback(res, err), False)[1], priority=GLib.PRIORITY_DEFAULT)
         except ImportError:
             callback(res, err)
 

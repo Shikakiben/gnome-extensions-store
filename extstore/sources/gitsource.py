@@ -102,6 +102,8 @@ def parse(url: str, ref: str = "", subdir: str = "") -> GitRef:
     if "://" not in url and re.match(r"^[\w.-]+\.[a-z]{2,}/", url):
         url = "https://" + url
     p = urllib.parse.urlparse(url)
+    if p.scheme == "file" and os.environ.get("EXTSTORE_ALLOW_FILE_GIT") == "1":  # tests and demos only
+        return GitRef(url=url, forge="git", host="", ref=ref, subdir=subdir)
     if p.scheme not in ("https", "http", "git"):
         raise SourceError("Only https and git links are supported.")
     host = (p.hostname or "").lower()

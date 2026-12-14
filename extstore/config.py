@@ -20,7 +20,7 @@ from . import paths
 
 DEFAULT_CATALOGS = [
     {
-        "name": "Extensions Store catalog",
+        "name": "GNOME Extensions Store catalog",
         "url": "https://tuna-os.github.io/gnome-extensions-store/index.json",
         "curated": True,
     }
