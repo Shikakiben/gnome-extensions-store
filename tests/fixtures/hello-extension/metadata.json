@@ -1,0 +1,9 @@
+{
+  "uuid": "hello@extstore.example",
+  "name": "Hello Panel",
+  "description": "Puts a friendly wave in the top bar. Sample used by GNOME Extensions Store tests.",
+  "shell-version": ["47", "48", "49"],
+  "url": "https://github.com/tuna-os/gnome-extensions-store",
+  "settings-schema": "org.gnome.shell.extensions.hello",
+  "version-name": "1.0"
+}

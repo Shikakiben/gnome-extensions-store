@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Glue between sources, the installer and GNOME Shell. No widgets here;
+every method that touches the network or disk is safe to run on a worker
+thread, apart from those that talk to the shell (main thread)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from . import config as config_mod
+from . import installer, net
+from .model import Listing, Release, Trust, shell_matches, version_key
+from .sources import catalog as catalog_mod
+from .sources import ego, gitsource
+
+
+@dataclass
+class UpdateInfo:
+    uuid: str
+    name: str
+    current: str
+    available: str
+    source: str  # "catalog", "git" or "ego"
+    listing: Listing | None = None
+    gref: gitsource.GitRef | None = None
+
+
+@dataclass
+class Store:
+    shell: object  # ShellBridge; kept loose so tests can pass a fake
+    cfg: config_mod.Config = field(default_factory=config_mod.load)
+    catalogs: list[catalog_mod.Catalog] = field(default_factory=list)
+    catalog_errors: list[str] = field(default_factory=list)
+
+    @property
+    def shell_version(self) -> str | None:
+        return getattr(self.shell, "shell_version", None)
+
+    # --- browsing -------------------------------------------------------
+
+    def refresh_catalogs(self, max_age: int = 3600) -> list[catalog_mod.Catalog]:
+        cats, errs = [], []
+        for ref in self.cfg.catalogs:
+            try:
+                cats.append(catalog_mod.load(ref.url, ref.name, max_age=max_age))
+            except (catalog_mod.CatalogError, net.NetError) as e:
+                errs.append(f"{ref.name}: {e}")
+        self.catalogs, self.catalog_errors = cats, errs
+        return cats
+
+    def catalog_listings(self) -> list[Listing]:
+        seen, out = set(), []
+        for c in self.catalogs:
+            for l in c.listings:
+                if l.uuid not in seen:
+                    seen.add(l.uuid)
+                    out.append(l)
+        return out
+
+    def find(self, uuid: str) -> Listing | None:
+        for l in self.catalog_listings():
+            if l.uuid == uuid:
+                return l
+        if self.cfg.use_ego:
+            return ego.info(uuid, self.shell_version)
+        return None
+
+    def search_catalogs(self, text: str) -> list[Listing]:
+        words = text.lower().split()
+        out = []
+        for l in self.catalog_listings():
+            hay = " ".join([l.name, l.summary, l.description, l.author, l.uuid, *l.categories]).lower()
+            if all(w in hay for w in words):
+                out.append(l)
+        out.sort(key=lambda l: (text.lower() not in l.name.lower(), l.name.lower()))
+        return out
+
+    def search_ego(self, text: str, page: int = 1, sort: str = "popularity"):
+        if not self.cfg.use_ego:
+            return [], 0
+        return ego.query(text, sort=sort, page=page, shell_version=self.shell_version)
+
+    def is_compatible(self, listing: Listing) -> bool:
+        return self.shell_version is None or listing.release_for(self.shell_version) is not None
+
+    # --- installing (worker thread) ----------------------------------------
+
+    def _should_stage(self, uuid: str, loaded_uuids: set[str]) -> bool:
+        """An extension the shell already has in memory can't be swapped while
+        it runs, so updates wait in extension-updates for the next login."""
+        return uuid in loaded_uuids
+
+    def install_catalog_release(self, listing: Listing, release: Release, loaded_uuids: set[str],
+                                allow_unsupported: bool = False) -> installer.InstallResult:
+        if not release.sha256:
+            raise installer.InstallError("The catalog didn't publish a checksum for this download.")
+        path = net.download_to_file(release.download, sha256=release.sha256, suffix=".zip")
+        try:
+            res = installer.install_zip(path, shell_version=self.shell_version,
+                                        allow_unsupported=allow_unsupported,
+                                        stage=self._should_stage(listing.uuid, loaded_uuids),
+                                        expect_uuid=listing.uuid)
+        finally:
+            path.unlink(missing_ok=True)
+        installer.save_origin(listing.uuid, {
+            "source": "catalog", "catalog": listing.source_name, "version": release.version,
+            "commit": release.commit, "sha256": release.sha256, "trust": listing.trust.value,
+            "git": listing.git_url, "subdir": listing.git_subdir,
+        })
+        return res
+
+    def install_fetched(self, fetched: gitsource.Fetched, loaded_uuids: set[str],
+                        allow_unsupported: bool = False) -> installer.InstallResult:
+        insp = installer.inspect_zip(fetched.zip_path)
+        res = installer.install_zip(fetched.zip_path, shell_version=self.shell_version,
+                                    allow_unsupported=allow_unsupported,
+                                    stage=self._should_stage(insp.uuid, loaded_uuids))
+        g = fetched.ref
+        installer.save_origin(res.uuid, {
+            "source": "git" if g.forge != "zip" else "zip",
+            "git": g.url, "forge": g.forge, "ref": g.ref, "subdir": g.subdir,
+            "commit": fetched.commit, "release": fetched.release_tag, "kind": fetched.kind,
+            "sha256": net.sha256_file(fetched.zip_path), "trust": Trust.UNREVIEWED.value,
+            "version": str(res.metadata.get("version-name") or res.metadata.get("version") or ""),
+        })
+        return res
+
+    def install_file(self, path, loaded_uuids: set[str], allow_unsupported: bool = False):
+        insp = installer.inspect_zip(path)
+        res = installer.install_zip(path, shell_version=self.shell_version,
+                                    allow_unsupported=allow_unsupported,
+                                    stage=self._should_stage(insp.uuid, loaded_uuids))
+        installer.save_origin(res.uuid, {
+            "source": "file", "sha256": net.sha256_file(path), "trust": Trust.UNREVIEWED.value,
+            "version": str(res.metadata.get("version-name") or res.metadata.get("version") or ""),
+        })
+        return res
+
+    # --- updates (worker thread) ------------------------------------------
+
+    def find_updates(self, installed_uuids: list[str]) -> list[UpdateInfo]:
+        origins = installer.load_origins()
+        by_uuid = {l.uuid: l for l in self.catalog_listings()}
+        out = []
+        for uuid in installed_uuids:
+            o = origins.get(uuid)
+            if not o:
+                continue
+            meta = installer.read_installed_metadata(uuid) or {}
+            name = str(meta.get("name", uuid))
+            if o.get("source") == "catalog" and uuid in by_uuid:
+                listing = by_uuid[uuid]
+                rel = listing.release_for(self.shell_version)
+                if rel and (version_key(rel.version) > version_key(o.get("version", "0"))
+                            or (rel.commit and o.get("commit") and rel.commit != o["commit"]
+                                and rel.version == o.get("version"))):
+                    out.append(UpdateInfo(uuid, name, o.get("version", ""), rel.version, "catalog", listing=listing))
+            elif o.get("source") == "git" and o.get("git"):
+                try:
+                    g = gitsource.parse(o["git"], o.get("ref", ""), o.get("subdir", ""))
+                    if o.get("kind") == "release" or (not o.get("ref") and o.get("release")):
+                        # Followed releases: re-resolve to see whether there's a newer one.
+                        continue
+                    head = gitsource.latest_commit(g)
+                except (gitsource.SourceError, net.NetError, OSError):
+                    continue
+                if head and o.get("commit") and head != o["commit"]:
+                    out.append(UpdateInfo(uuid, name, o["commit"][:8], head[:8], "git", gref=g))
+        return out
+
+
+def compatible_release(listing: Listing, shell_version: str | None) -> Release | None:
+    return listing.release_for(shell_version)
+
+
+__all__ = ["Store", "UpdateInfo", "compatible_release", "shell_matches"]

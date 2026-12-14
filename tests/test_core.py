@@ -1,0 +1,278 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import hashlib
+import json
+import os
+import shutil
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+HERE = Path(__file__).parent
+FIXTURE = HERE / "fixtures" / "hello-extension"
+
+
+class Env(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self._env = dict(os.environ)
+        os.environ["XDG_DATA_HOME"] = str(self.tmp / "data")
+        os.environ["XDG_CACHE_HOME"] = str(self.tmp / "cache")
+        os.environ["XDG_CONFIG_HOME"] = str(self.tmp / "config")
+        os.environ["EXTSTORE_SHELL_DATA_HOME"] = str(self.tmp / "shell")
+        os.environ["EXTSTORE_CONFIG_DIRS"] = str(self.tmp / "etc")
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self._env)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def make_zip(self, name="hello.shell-extension.zip", prefix="", extra=None, meta=None):
+        from extstore import installer
+        z = self.tmp / name
+        if not prefix and not extra and not meta:
+            return installer.pack_dir(FIXTURE, z)
+        with zipfile.ZipFile(z, "w") as zf:
+            for p in FIXTURE.rglob("*"):
+                if p.is_file():
+                    data = p.read_bytes()
+                    if p.name == "metadata.json" and meta:
+                        data = json.dumps(dict(json.loads(data), **meta)).encode()
+                    zf.writestr(prefix + str(p.relative_to(FIXTURE)), data)
+            for n, d in (extra or {}).items():
+                zf.writestr(n, d)
+        return z
+
+
+class TestModel(unittest.TestCase):
+    def test_shell_matches(self):
+        from extstore.model import shell_matches
+        self.assertTrue(shell_matches(["47", "48"], "48.2"))
+        self.assertTrue(shell_matches(["3.38"], "3.38.4"))
+        self.assertFalse(shell_matches(["46"], "47.0"))
+        self.assertFalse(shell_matches(["3.36"], "3.38.1"))
+
+
+class TestLinks(unittest.TestCase):
+    def test_forms(self):
+        from extstore import links
+        a = links.parse("gnome-extensions-store://install?git=https://github.com/a/b&ref=v2&subdir=ext")
+        self.assertEqual((a.kind, a.target, a.ref, a.subdir), ("install-git", "https://github.com/a/b", "v2", "ext"))
+        self.assertEqual(links.parse("gnome-extensions-store:https://codeberg.org/a/b").kind, "install-git")
+        self.assertEqual(links.parse("gnome-extensions-store://extension/x@y.z").target, "x@y.z")
+        self.assertEqual(links.parse("https://github.com/a/b").kind, "install-git")
+        self.assertEqual(links.parse("https://example.org/x.shell-extension.zip").kind, "install-zip")
+        self.assertEqual(links.parse("gnome-extensions-store://catalog?url=https://e.org/index.json").kind, "add-catalog")
+        with self.assertRaises(links.LinkError):
+            links.parse("gnome-extensions-store://install?zip=http://insecure/x.zip")
+        with self.assertRaises(links.LinkError):
+            links.parse("javascript:alert(1)")
+        link = links.make_install_link("https://github.com/a/b", "main")
+        self.assertEqual(links.parse(link).ref, "main")
+
+
+class TestGitParse(unittest.TestCase):
+    def test_parse(self):
+        from extstore.sources.gitsource import parse
+        g = parse("https://github.com/owner/repo/tree/dev/src/ext")
+        self.assertEqual((g.forge, g.owner, g.repo, g.ref, g.subdir), ("github", "owner", "repo", "dev", "src/ext"))
+        g = parse("git@github.com:owner/repo.git")
+        self.assertEqual((g.forge, g.repo), ("github", "repo"))
+        g = parse("https://gitlab.gnome.org/World/sub/thing/-/tree/main/ext")
+        self.assertEqual((g.forge, g.owner, g.repo, g.ref, g.subdir), ("gitlab", "World/sub", "thing", "main", "ext"))
+        g = parse("https://codeberg.org/me/proj/src/branch/main")
+        self.assertEqual((g.forge, g.ref), ("gitea", "main"))
+        g = parse("https://git.sr.ht/~me/proj/tree/main/item/ext")
+        self.assertEqual((g.forge, g.owner, g.subdir), ("sourcehut", "~me", "ext"))
+        g = parse("https://git.example.net/proj.git", ref="v1")
+        self.assertEqual((g.forge, g.ref), ("git", "v1"))
+        g = parse("github.com/owner/repo/releases/tag/v3")
+        self.assertEqual((g.forge, g.ref), ("github", "v3"))
+
+
+class TestInstaller(Env):
+    def test_install_and_remove(self):
+        from extstore import installer, paths
+        z = self.make_zip(prefix="hello@extstore.example/")
+        res = installer.install_zip(z, shell_version="48.1")
+        self.assertEqual(res.uuid, "hello@extstore.example")
+        target = paths.user_extensions_dir() / res.uuid
+        self.assertTrue((target / "extension.js").exists())
+        if shutil.which("glib-compile-schemas"):
+            self.assertTrue((target / "schemas" / "gschemas.compiled").exists())
+        # Reinstall replaces cleanly; staging goes to extension-updates.
+        res2 = installer.install_zip(z, shell_version="48.1", stage=True)
+        self.assertTrue(res2.staged)
+        self.assertTrue((paths.user_updates_dir() / res.uuid / "metadata.json").exists())
+        self.assertEqual([p.name for p in paths.user_extensions_dir().iterdir()], [res.uuid])
+        installer.remove_files(res.uuid)
+        self.assertFalse(target.exists())
+        self.assertFalse((paths.user_updates_dir() / res.uuid).exists())
+
+    def test_rejects_wrong_shell(self):
+        from extstore import installer
+        z = self.make_zip()
+        with self.assertRaises(installer.InstallError):
+            installer.install_zip(z, shell_version="45.0")
+        res = installer.install_zip(z, shell_version="45.0", allow_unsupported=True)
+        self.assertTrue(res.warnings)
+
+    def test_rejects_traversal_and_symlink(self):
+        from extstore import installer
+        z = self.make_zip(extra={"../evil.js": "x"})
+        with self.assertRaises(installer.InstallError):
+            installer.inspect_zip(z)
+        z2 = self.tmp / "link.zip"
+        with zipfile.ZipFile(z2, "w") as zf:
+            zf.write(FIXTURE / "metadata.json", "metadata.json")
+            zf.write(FIXTURE / "extension.js", "extension.js")
+            info = zipfile.ZipInfo("link")
+            info.external_attr = (0o120777 << 16)
+            zf.writestr(info, "/etc/passwd")
+        with self.assertRaises(installer.InstallError):
+            installer.inspect_zip(z2)
+
+    def test_bad_uuid(self):
+        from extstore import installer
+        z = self.make_zip(meta={"uuid": "../../x"})
+        with self.assertRaises(installer.InstallError):
+            installer.inspect_zip(z)
+
+    def test_expect_uuid(self):
+        from extstore import installer
+        z = self.make_zip()
+        with self.assertRaises(installer.InstallError):
+            installer.install_zip(z, expect_uuid="other@x.y")
+
+    def test_find_root_and_needs_build(self):
+        from extstore import installer
+        tree = self.tmp / "repo"
+        shutil.copytree(FIXTURE, tree / "src" / "ext")
+        self.assertEqual(installer.find_extension_root(tree), tree / "src" / "ext")
+        bare = self.tmp / "ts"
+        bare.mkdir()
+        (bare / "package.json").write_text("{}")
+        (bare / "metadata.json.in").write_text("{}")
+        with self.assertRaises(installer.NeedsBuild):
+            installer.find_extension_root(bare)
+
+
+class TestReview(Env):
+    def test_clean_fixture_passes(self):
+        from extstore import review
+        rep = review.check_tree(FIXTURE)
+        self.assertTrue(rep.passed, rep.to_markdown())
+
+    def test_flags_problems(self):
+        from extstore import review
+        bad = self.tmp / "bad"
+        shutil.copytree(FIXTURE, bad)
+        (bad / "extension.js").write_text(
+            "import Gtk from 'gi://Gtk';\nconst Lang = imports.lang;\n"
+            "export default class X { enable() { eval('1'); GLib.spawn_command_line_sync('ls'); } }\n")
+        (bad / "helper.so").write_bytes(b"\x7fELF....")
+        rep = review.check_tree(bad)
+        codes = {f.code for f in rep.findings}
+        for c in ("gtk-in-shell", "legacy-imports", "eval", "no-disable", "binary", "sync-io"):
+            self.assertIn(c, codes)
+        self.assertFalse(rep.passed)
+
+
+class TestCatalogAndStore(Env):
+    def _catalog(self, sha):
+        z = self.make_zip()
+        data = {
+            "format": 1, "name": "Test catalog",
+            "sections": [{"id": "featured", "title": "Featured", "style": "banner",
+                          "uuids": ["hello@extstore.example"]}],
+            "extensions": [{
+                "uuid": "hello@extstore.example", "name": "Hello Panel", "summary": "Waves",
+                "screenshots": [{"url": "shots/1.png", "caption": "Top bar"}],
+                "review": {"status": "reviewed", "by": "tester"},
+                "source": {"git": "https://github.com/tuna-os/gnome-extensions-store"},
+                "releases": [{"version": "2", "shell_versions": ["48", "49"], "download": z.as_uri(),
+                              "sha256": sha or hashlib.sha256(z.read_bytes()).hexdigest()},
+                             {"version": "1", "shell_versions": ["47"], "download": "nosha.zip"}],
+            }],
+        }
+        p = self.tmp / "index.json"
+        p.write_text(json.dumps(data))
+        return p
+
+    def test_parse_and_install(self):
+        from extstore import config, installer, paths
+        from extstore.model import Trust
+        from extstore.store import Store
+        idx = self._catalog(None)
+        cfg = config.Config(catalogs=[config.CatalogRef("Test", idx.as_uri(), True, "user")], use_ego=False,
+                            path=self.tmp / "cfg.json")
+        shell = type("S", (), {"shell_version": "48.0"})()
+        st = Store(shell=shell, cfg=cfg)
+        st.refresh_catalogs()
+        self.assertEqual(st.catalog_errors, [])
+        (l,) = st.catalog_listings()
+        self.assertEqual(l.trust, Trust.CATALOG)
+        self.assertEqual(len(l.releases), 1, "release without sha256 must be dropped")
+        self.assertTrue(l.screenshots[0].url.endswith("/shots/1.png"))
+        self.assertEqual(st.catalogs[0].sections[0].uuids, ["hello@extstore.example"])
+        self.assertEqual(st.search_catalogs("wave")[0].uuid, l.uuid)
+        st.install_catalog_release(l, l.releases[0], set())
+        self.assertTrue((paths.user_extensions_dir() / l.uuid / "extension.js").exists())
+        self.assertEqual(installer.load_origins()[l.uuid]["source"], "catalog")
+        self.assertEqual(st.find_updates([l.uuid]), [])
+
+    def test_checksum_mismatch(self):
+        from extstore import config, net
+        from extstore.store import Store
+        idx = self._catalog("0" * 64)
+        cfg = config.Config(catalogs=[config.CatalogRef("Test", idx.as_uri())], use_ego=False,
+                            path=self.tmp / "cfg.json")
+        st = Store(shell=type("S", (), {"shell_version": "48.0"})(), cfg=cfg)
+        st.refresh_catalogs()
+        (l,) = st.catalog_listings()
+        with self.assertRaises(net.NetError):
+            st.install_catalog_release(l, l.releases[0], set())
+
+    def test_git_clone_install(self):
+        if not shutil.which("git"):
+            self.skipTest("git missing")
+        import subprocess
+        from extstore import installer, paths
+        from extstore.sources import gitsource
+        from extstore.store import Store
+        repo = self.tmp / "upstream"
+        shutil.copytree(FIXTURE, repo / "ext")
+        (repo / "README.md").write_text("hi")
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@e", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@e")
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-qm", "init"], check=True, env=env)
+        # file:// is blocked for submodules but allowed as the main URL here for the test.
+        os.environ["EXTSTORE_ALLOW_FILE_GIT"] = "1"
+        g = gitsource.GitRef(url=str(repo), forge="git")
+        f = gitsource.fetch_clone(g)
+        self.assertEqual(len(f.commit), 40)
+        self.assertEqual(f.source_tree.name, "ext")
+        st = Store(shell=type("S", (), {"shell_version": "49"})(), cfg=type("C", (), {"catalogs": [], "use_ego": False})())
+        res = st.install_fetched(f, set())
+        f.cleanup()
+        self.assertTrue((paths.user_extensions_dir() / res.uuid / "prefs.js").exists())
+        self.assertEqual(installer.load_origins()[res.uuid]["commit"], f.commit)
+
+
+class TestConfig(Env):
+    def test_distributor_catalog_replaces_default(self):
+        from extstore import config
+        d = self.tmp / "etc" / "catalogs.d"
+        d.mkdir(parents=True)
+        (d / "10-distro.json").write_text(json.dumps({"name": "Distro picks", "url": "https://d/index.json",
+                                                      "curated": True}))
+        cfg = config.load()
+        self.assertEqual([c.url for c in cfg.catalogs], ["https://d/index.json"])
+        cfg.add_catalog("Mine", "https://m/index.json")
+        self.assertEqual(len(config.load().catalogs), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
