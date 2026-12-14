@@ -5,13 +5,77 @@ extensions on and off, open their settings, update and remove them. Install
 straight from GitHub, GitLab, Codeberg, SourceHut, any git server or a zip, and
 submit your own extension to a catalog without an extensions.gnome.org account.
 
-![Explore](docs/screenshots/01-explore.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/01-explore.png">
+  <img src="docs/screenshots/01-explore.png" alt="The Explore page: a featured banner, curated picks and catalog listings">
+</picture>
 
-| Details and screenshots | Installed |
-| --- | --- |
-| ![Details](docs/screenshots/02-details.png) | ![Installed](docs/screenshots/05-installed.png) |
-| **Install from a git link** | **Submit an extension** |
-| ![Link install](docs/screenshots/08-link-review.png) | ![Submit](docs/screenshots/09-submit.png) |
+## Screenshots
+
+Screenshots follow your light or dark style on GitHub. They use demo listings.
+
+### Extension details
+
+Each extension gets a page with its screenshots, description, version, source and review status, plus buttons for settings, on and off, and remove.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/02-details.png">
+  <img src="docs/screenshots/02-details.png" alt="Extension details">
+</picture>
+
+### Installed extensions
+
+Turn extensions on or off, open their settings or remove them. Extensions that came with the system can be turned off but not removed.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/05-installed.png">
+  <img src="docs/screenshots/05-installed.png" alt="Installed extensions">
+</picture>
+
+### Search
+
+Search across every catalog, and extensions.gnome.org when it's turned on. Pasting a repository link here opens the install-from-link view.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/06-search.png">
+  <img src="docs/screenshots/06-search.png" alt="Search">
+</picture>
+
+### Install from a git link
+
+Paste a GitHub, GitLab, Codeberg, SourceHut or other git link, or pick a zip. The app shows the exact commit, the GNOME versions it supports and the automatic code checks before anything is installed.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/08-link-review.png">
+  <img src="docs/screenshots/08-link-review.png" alt="Install from a git link">
+</picture>
+
+### Not-reviewed warning
+
+Anything nobody has reviewed carries a clear label and warning.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/03-details-unreviewed.png">
+  <img src="docs/screenshots/03-details-unreviewed.png" alt="Not-reviewed warning">
+</picture>
+
+### Install confirmation
+
+Installing unreviewed code always asks first.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/04-confirm-unreviewed.png">
+  <img src="docs/screenshots/04-confirm-unreviewed.png" alt="Install confirmation">
+</picture>
+
+### Submit an extension
+
+Check your extension against the review rules, fill in the listing and send it to the catalog, with no extensions.gnome.org account.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/09-submit.png">
+  <img src="docs/screenshots/09-submit.png" alt="Submit an extension">
+</picture>
 
 ## How it works
 
