@@ -78,6 +78,15 @@ Tuna extension API version), `download` and `sha256`. A package is a zip with
 points inside that folder. See `docs/extensions.md` in tuna-os/tuna-desktop
 for the manifest keys and capabilities.
 
+### Included with Tuna Desktop
+
+Tuna Desktop ships first-party extensions that are off by default. The publish
+workflow reads their manifests from tuna-os/tuna-desktop (`catalog.py
+tuna-snapshot`) and lists them as entries with `"bundled": true` under
+"Included with Tuna Desktop". They have no download: they come with Tuna, so on a
+system that has them the store shows them as part of the system with an on/off
+switch, and on one that doesn't it says to update Tuna Desktop.
+
 Rules the app applies:
 
 - Relative URLs are resolved against the `index.json` URL.

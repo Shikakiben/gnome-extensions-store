@@ -20,6 +20,15 @@
         Copy every listing on extensions.gnome.org (names, summaries, icons,
         screenshots, supported GNOME versions; no code) into FILE.
 
+    catalog.py tuna-snapshot --out FILE
+        Read the first-party extension manifests that ship with Tuna Desktop
+        (tuna-os/tuna-desktop, share/tuna/extensions) into FILE.
+
+    catalog.py build ... --tuna-snapshot FILE
+        List those as "Included with Tuna Desktop": entries marked bundled,
+        with no download, since they come with Tuna itself. They're off by
+        default there; the store shows them and turns them on.
+
     catalog.py build ... --ego-snapshot FILE
         Also publish DIR/ego.json for the web page, and put copies of the
         extensions.gnome.org listings that catalog.json's sections name into
@@ -338,6 +347,48 @@ def _blocking(rep, review_info: dict) -> list:
     return [f for f in rep.errors if f.code not in ok]
 
 
+TUNA_REPO = "tuna-os/tuna-desktop"
+TUNA_MANIFESTS = f"https://api.github.com/repos/{TUNA_REPO}/contents/share/tuna/extensions"
+TUNA_SECTION = {"id": "tuna-first-party", "title": "Included with Tuna Desktop", "style": "grid",
+                "subtitle": "Built in and off by default. Turn them on when you want them."}
+
+
+def tuna_bundled_entry(man: "tuna.Manifest") -> dict:
+    """A catalog entry for an extension that ships inside Tuna Desktop."""
+    desc = man.description.strip()
+    if man.gnome_uuid:
+        desc += ("\n\nTuna's version of the GNOME Shell extension"
+                 + ("s " if len(man.gnome_uuid) > 1 else " ") + ", ".join(man.gnome_uuid)
+                 + ", and it carries over their settings.")
+    return {"uuid": man.id, "name": man.name, "summary": man.description.strip()[:160], "description": desc,
+            "author": "Tuna Desktop", "license": man.license,
+            "homepage": man.url or f"https://github.com/{TUNA_REPO}", "categories": ["System"],
+            "platform": "tuna", "bundled": True, "capabilities": man.capabilities,
+            "review": {"status": "reviewed", "by": "Tuna Desktop", "date": "",
+                       "notes": "First-party; built and shipped with Tuna Desktop."}}
+
+
+def cmd_tuna_snapshot(a) -> int:
+    entries = []
+    for item in net.fetch_json(TUNA_MANIFESTS):
+        if not str(item.get("name", "")).endswith(".toml") or not item.get("download_url"):
+            continue
+        try:
+            man = tuna.parse_manifest(net.fetch_bytes(item["download_url"]).decode("utf-8"), user=False)
+        except (installer.InstallError, UnicodeDecodeError) as err:
+            print(f"::warning::{item['name']}: {err}")
+            continue
+        entries.append(tuna_bundled_entry(man))
+    if not entries:
+        print("::error::no Tuna Desktop extension manifests found")
+        return 1
+    Path(a.out).write_text(json.dumps({"source": f"https://github.com/{TUNA_REPO}",
+                                       "fetched": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                       "extensions": entries}, indent=2, ensure_ascii=False) + "\n")
+    print(f"wrote {a.out} with {len(entries)} Tuna Desktop extensions")
+    return 0
+
+
 def build_tuna_releases(uuid: str, e: dict, out: Path) -> tuple[list[dict], list[str]]:
     """Releases of a Tuna Desktop extension. Each pins a prebuilt package
     (<id>.toml and its program in a zip) per architecture by URL and sha256;
@@ -454,6 +505,18 @@ def cmd_build(a) -> int:
              "extensions": [_site_entry(e) for e in ego_by_uuid.values()]},
             ensure_ascii=False, separators=(",", ":")) + "\n")
         print(f"wrote {out / 'ego.json'} with {len(ego_by_uuid)} extensions.gnome.org listings")
+    if a.tuna_snapshot:
+        snap = json.loads(Path(a.tuna_snapshot).read_text())
+        added = []
+        for x in snap.get("extensions", []):
+            if x["uuid"] not in known and UUID_RE.match(x["uuid"]):
+                x["review"]["date"] = (snap.get("fetched") or "")[:10]
+                index["extensions"].append(x)
+                known.add(x["uuid"])
+                added.append(x["uuid"])
+        if added:
+            index["sections"].insert(0, dict(TUNA_SECTION, uuids=added))
+            print(f"listed {len(added)} extensions included with Tuna Desktop")
     for s in index["sections"]:
         uuids = []
         for u in s.get("uuids", []):
@@ -495,6 +558,9 @@ def main(argv=None) -> int:
     b.add_argument("--catalog-dir", default=str(ROOT / "catalog"))
     b.add_argument("--strict", action="store_true", help="fail if any entry can't be built")
     b.add_argument("--ego-snapshot", default="", help="output of ego-snapshot")
+    b.add_argument("--tuna-snapshot", default="", help="output of tuna-snapshot")
+    ts = sub.add_parser("tuna-snapshot")
+    ts.add_argument("--out", required=True)
     e = sub.add_parser("ego-snapshot")
     e.add_argument("--out", required=True)
     e.add_argument("--per-page", type=int, default=100)
@@ -502,7 +568,7 @@ def main(argv=None) -> int:
     e.add_argument("--delay", type=float, default=0.5, help="seconds between requests")
     a = ap.parse_args(argv)
     return {"check": cmd_check, "submission": cmd_submission, "build": cmd_build,
-            "ego-snapshot": cmd_ego_snapshot}[a.cmd](a)
+            "ego-snapshot": cmd_ego_snapshot, "tuna-snapshot": cmd_tuna_snapshot}[a.cmd](a)
 
 
 if __name__ == "__main__":

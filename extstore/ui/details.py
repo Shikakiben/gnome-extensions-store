@@ -152,6 +152,12 @@ class DetailsPage(Adw.NavigationPage):
     def _actions(self, inst):
         box = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
         l = self.listing
+        if inst is None and l.bundled:
+            lab = Gtk.Label(label="Comes with Tuna Desktop,\nnot on this system", xalign=1,
+                            justify=Gtk.Justification.RIGHT)
+            lab.add_css_class("dim-label")
+            box.append(lab)
+            return box
         if inst is None:
             b = Gtk.Button(label="Install")
             b.add_css_class("suggested-action")

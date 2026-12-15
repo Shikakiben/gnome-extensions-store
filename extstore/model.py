@@ -79,6 +79,7 @@ class Listing:
     popularity: int = 0
     platform: str = "gnome"  # "gnome" (a GNOME Shell extension) or "tuna" (a Tuna Desktop one)
     capabilities: list[str] = field(default_factory=list)  # Tuna: what enabling it grants
+    bundled: bool = False  # ships inside the desktop itself: nothing to download, off until turned on
 
     def release_for(self, shell_version: str | None) -> Release | None:
         """Newest release that works here: for GNOME, one that says it works

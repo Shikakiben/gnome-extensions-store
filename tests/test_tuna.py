@@ -179,3 +179,22 @@ class Filtering(TunaCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Bundled(TunaCase):
+    def test_first_party_entries(self):
+        import sys
+        sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent / "tools"))
+        import catalog as tool
+        from extstore import tuna
+        from extstore.sources import catalog
+        man = tuna.parse_manifest(MANIFEST.replace('exec = "org.example.Clock/clock"', 'exec = "/usr/libexec/x"')
+                                  + 'gnome-uuid = ["clock@example.org"]\n', user=False)
+        entry = tool.tuna_bundled_entry(man)
+        index = {"format": 1, "name": "T", "sections": [dict(tool.TUNA_SECTION, uuids=[man.id])],
+                 "extensions": [entry]}
+        cat = catalog.parse(index, "https://example.org/index.json")
+        l = cat.listings[0]
+        self.assertTrue(l.bundled)
+        self.assertEqual((l.platform, l.trust.value, l.releases), ("tuna", "system", []))
+        self.assertIn("clock@example.org", l.description)

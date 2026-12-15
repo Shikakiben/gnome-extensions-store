@@ -579,6 +579,10 @@ class MainWindow(Adw.ApplicationWindow):
         if l.source_kind == "ego":
             self._install_ego(l)
             return
+        if l.bundled:
+            self.toast(f"{l.name} comes with Tuna Desktop, but this system doesn't have it. "
+                       "Update Tuna Desktop to get it.", 8)
+            return
         rel = l.release_for(self.store.shell_version)
         if rel is None:
             if not l.releases:
