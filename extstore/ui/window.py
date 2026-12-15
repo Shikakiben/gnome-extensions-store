@@ -161,14 +161,20 @@ class MainWindow(Adw.ApplicationWindow):
         def work():
             self.store.refresh_catalogs(max_age=0 if force else 3600)
             popular, recent = [], []
-            ego_err = None
+            errs = []
             if self.store.cfg.use_ego:
+                # Independent queries: one failing leaves the other section.
+                # (extensions.gnome.org's sorts are popularity, downloads,
+                # created, name and relevance; "recent" now answers 404.)
                 try:
                     popular, _ = self.store.search_ego("", sort="popularity")
-                    recent, _ = self.store.search_ego("", sort="recent")
                 except net.NetError as e:
-                    ego_err = str(e)
-            return popular, recent, ego_err
+                    errs.append(str(e))
+                try:
+                    recent, _ = self.store.search_ego("", sort="created")
+                except net.NetError as e:
+                    errs.append(str(e))
+            return popular, recent, "; ".join(errs) or None
 
         net.run_async(work, self._loaded)
         self.check_updates()
@@ -251,7 +257,7 @@ class MainWindow(Adw.ApplicationWindow):
             shown_any = True
             box.append(self._section("Popular on extensions.gnome.org", popular[:12]))
         if recent:
-            box.append(self._section("Recently updated on extensions.gnome.org", recent[:12]))
+            box.append(self._section("New on extensions.gnome.org", recent[:12]))
 
         if not shown_any:
             btn = Gtk.Button(label="Install from a Link…", halign=Gtk.Align.CENTER)

@@ -13,7 +13,7 @@ own extension to a catalog without an extensions.gnome.org account.
 
 ## Screenshots
 
-Screenshots follow your light or dark style on GitHub. They use demo listings.
+Screenshots follow your light or dark style on GitHub. They're taken from the real app with live data from the catalog and extensions.gnome.org, and retaken automatically (see below).
 
 ### Extension details
 
@@ -162,6 +162,15 @@ Install with meson (`meson setup build && meson install -C build`) or build the
 Flatpak from `build-aux/org.tunaos.ExtensionsStore.json`. The Flatpak talks to
 `org.gnome.Shell.Extensions` and has write access only to the two GNOME Shell
 extension folders and GNOME Shell's enabled-extensions setting.
+
+### Retaking the screenshots
+
+`python3 tools/screenshots.py` runs the app under Xvfb with a stand-in GNOME
+Shell, a few real extensions installed into a throwaway home, and the live
+catalog, then writes `docs/screenshots/` in light and dark style. It needs
+network access, `xvfb-run`, `dbus-run-session` and `webp-pixbuf-loader`. The
+Screenshots workflow runs it monthly and when the interface changes, and opens
+a pull request with the new images.
 
 ## License
 
