@@ -1,0 +1,250 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tuna Desktop extensions: a TOML manifest plus a program the shell starts.
+
+Layout in an XDG data dir (user: ~/.local/share, system: /usr/share):
+
+    tuna/extensions/<id>.toml     the manifest (exec, capabilities, ...)
+    tuna/extensions/<id>/...      the program and its files (user installs)
+
+A user manifest names its program relative to the manifest's own directory,
+so a package is a zip holding `<id>.toml` and an `<id>/` folder, and `exec`
+points inside that folder. Enabling an extension (org.tuna.shell.extensions
+enabled-extensions) grants the capabilities its manifest declares, so the app
+always shows them before installing. Format: docs/extensions.md in
+tuna-os/tuna-desktop; the shell rejects unknown keys and capabilities, and so
+do we.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import stat
+import tempfile
+import time
+import tomllib
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+from . import paths
+from .installer import InstallError, InstallResult, MAX_FILES, MAX_UNPACKED, _safe_member
+
+API_VERSION = 1
+ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9][A-Za-z0-9_-]*){2,}$")
+SUFFIX = ".tuna-extension.zip"
+
+CAPABILITIES = {
+    "add-indicator": "Show an icon in the top bar that reports when you press it",
+    "add-panel-menu": "Add a top-bar button that opens a menu",
+    "add-quick-settings-toggle": "Add a toggle to Quick Settings",
+    "send-notification": "Show notifications",
+    "supersede-tray-items": "Hide the tray icons of the apps it replaces",
+}
+# A capability here lets an extension affect more than its own bar item or menu.
+# v1 has none beyond the list above: no input, clipboard, windows or screen.
+
+_TOP_KEYS = {"id", "name", "description", "exec", "api", "capabilities", "license", "url",
+             "gnome-uuid", "supersedes-tray-item"}
+_TRAY_KEYS = {"id", "title", "process"}
+
+
+def user_dir() -> Path:
+    return paths.host_data_home() / "tuna" / "extensions"
+
+
+def system_dirs() -> list[Path]:
+    dirs: list[Path] = []
+    prefixes = ["/run/host/usr/share", "/run/host/usr/local/share"] if paths.in_flatpak() else []
+    if not paths.in_flatpak():
+        prefixes += os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
+    for p in prefixes:
+        d = Path(p) / "tuna" / "extensions"
+        if d not in dirs:
+            dirs.append(d)
+    return dirs
+
+
+@dataclass
+class Manifest:
+    id: str
+    name: str
+    exec: str
+    description: str = ""
+    license: str = ""
+    url: str = ""
+    capabilities: list[str] = field(default_factory=list)
+    gnome_uuid: list[str] = field(default_factory=list)
+
+    def as_metadata(self) -> dict:
+        return {"uuid": self.id, "name": self.name, "description": self.description,
+                "license": self.license, "url": self.url}
+
+
+def parse_manifest(text: str, *, user: bool = True) -> Manifest:
+    """Parse and validate a manifest the way the shell does."""
+    try:
+        d = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise InstallError(f"The manifest isn't valid TOML: {e}") from e
+    unknown = set(d) - _TOP_KEYS
+    if unknown:
+        raise InstallError(f"The manifest has keys Tuna doesn't know: {', '.join(sorted(unknown))}.")
+    ext_id = d.get("id")
+    if not isinstance(ext_id, str) or not ID_RE.match(ext_id):
+        raise InstallError("The manifest has no valid id (a reverse-DNS name such as org.example.Clock).")
+    for key in ("name", "exec"):
+        if not isinstance(d.get(key), str) or not d[key].strip():
+            raise InstallError(f"The manifest has no {key}.")
+    if d.get("api") != API_VERSION:
+        raise InstallError(f"It was written for extension API {d.get('api')}; this Tuna runs API {API_VERSION}.")
+    caps = d.get("capabilities", [])
+    if not isinstance(caps, list) or not all(isinstance(c, str) for c in caps):
+        raise InstallError("The manifest's capabilities must be a list of names.")
+    bad = [c for c in caps if c not in CAPABILITIES]
+    if bad:
+        raise InstallError(f"The manifest asks for capabilities Tuna doesn't have: {', '.join(bad)}.")
+    for t in d.get("supersedes-tray-item", []) or []:
+        if not isinstance(t, dict) or set(t) - _TRAY_KEYS:
+            raise InstallError("A supersedes-tray-item entry has keys Tuna doesn't know.")
+    gu = d.get("gnome-uuid", [])
+    if not isinstance(gu, list) or not all(isinstance(u, str) for u in gu):
+        raise InstallError("gnome-uuid must be a list of GNOME extension ids.")
+    exe = d["exec"]
+    if user:
+        p = PurePosixPath(exe)
+        if p.is_absolute() or ".." in p.parts or not p.parts or p.parts[0] != ext_id or len(p.parts) < 2:
+            raise InstallError(f"exec must point inside the extension's own folder ({ext_id}/...), not {exe!r}.")
+    return Manifest(id=ext_id, name=d["name"].strip(), exec=exe, description=str(d.get("description", "")),
+                    license=str(d.get("license", "")), url=str(d.get("url", "")),
+                    capabilities=list(caps), gnome_uuid=list(gu))
+
+
+def looks_like_package(path: str | Path) -> bool:
+    """True for a zip that holds a Tuna manifest, so the GNOME installer can
+    say what it is instead of 'no metadata.json'."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            return any(n.endswith(".toml") and "/" not in n for n in zf.namelist())
+    except (zipfile.BadZipFile, OSError):
+        return False
+
+
+@dataclass
+class Inspected:
+    manifest: Manifest
+    files: list[str]
+    unpacked_size: int
+
+    @property
+    def uuid(self) -> str:  # the same name the GNOME side uses
+        return self.manifest.id
+
+    @property
+    def metadata(self) -> dict:
+        return self.manifest.as_metadata()
+
+
+def inspect_package(path: str | Path) -> Inspected:
+    try:
+        zf = zipfile.ZipFile(path)
+    except (zipfile.BadZipFile, OSError) as e:
+        raise InstallError("This file isn't a valid zip archive.") from e
+    with zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_FILES:
+            raise InstallError("This archive has too many files to be an extension.")
+        total, names = 0, []
+        for info in infos:
+            if not _safe_member(info.filename):
+                raise InstallError(f"The archive has an unsafe path: {info.filename}")
+            if (info.external_attr >> 16) & 0o170000 == stat.S_IFLNK:
+                raise InstallError(f"The archive contains a symbolic link ({info.filename}).")
+            total += info.file_size
+            names.append(info.filename)
+        if total > MAX_UNPACKED:
+            raise InstallError("This archive unpacks to more than 200 MB.")
+        tomls = [n for n in names if n.endswith(".toml") and "/" not in n]
+        if len(tomls) != 1:
+            raise InstallError("A Tuna extension package holds exactly one <id>.toml at its top level.")
+        try:
+            man = parse_manifest(zf.read(tomls[0]).decode("utf-8"))
+        except UnicodeDecodeError as e:
+            raise InstallError("The manifest isn't UTF-8 text.") from e
+        if tomls[0] != f"{man.id}.toml":
+            raise InstallError(f"The manifest is named {tomls[0]}, not {man.id}.toml.")
+        stray = [n for n in names if n != tomls[0] and not n.startswith(man.id + "/")]
+        if stray:
+            raise InstallError(f"Everything must be inside {man.id}/; found {stray[0]}.")
+        if man.exec not in names:
+            raise InstallError(f"The manifest runs {man.exec}, which isn't in the archive.")
+        return Inspected(manifest=man, files=[n for n in names if not n.endswith("/")], unpacked_size=total)
+
+
+def install_package(zip_path: str | Path, *, expect_id: str | None = None) -> InstallResult:
+    zip_path = Path(zip_path)
+    insp = inspect_package(zip_path)
+    ext_id = insp.manifest.id
+    if expect_id and ext_id != expect_id:
+        raise InstallError(f"The download is {ext_id}, not the {expect_id} it was listed as.")
+    base = user_dir()
+    base.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=f".extstore-{ext_id}-", dir=base))
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                target = tmp / info.filename
+                if tmp.resolve() not in target.resolve().parents:
+                    raise InstallError(f"The archive has an unsafe path: {info.filename}")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info) as src, open(target, "wb") as out:
+                    shutil.copyfileobj(src, out)
+                runnable = info.filename == insp.manifest.exec or (info.external_attr >> 16) & 0o111
+                os.chmod(target, 0o755 if runnable else 0o644)
+        folder, manifest = base / ext_id, base / f"{ext_id}.toml"
+        old = base / f".extstore-old-{ext_id}-{int(time.time())}"
+        old.mkdir()
+        for p in (folder, manifest):
+            if p.exists() or p.is_symlink():
+                p.rename(old / p.name)
+        (tmp / ext_id).rename(folder)
+        (tmp / f"{ext_id}.toml").rename(manifest)
+        shutil.rmtree(old, ignore_errors=True)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return InstallResult(uuid=ext_id, path=base / f"{ext_id}.toml", staged=False, metadata=insp.metadata)
+
+
+def remove_files(ext_id: str) -> None:
+    """Delete a user-installed extension (never a system one)."""
+    if not ID_RE.match(ext_id):
+        raise InstallError("Not a valid extension id.")
+    base = user_dir()
+    folder = base / ext_id
+    if folder.is_symlink():
+        folder.unlink()
+    elif folder.is_dir() and folder.resolve().parent == base.resolve():
+        shutil.rmtree(folder)
+    (base / f"{ext_id}.toml").unlink(missing_ok=True)
+
+
+def scan_installed() -> list[tuple[Manifest, str, Path]]:
+    """(manifest, "user" | "system", manifest path) for everything on disk.
+    A system copy wins over a user one with the same id, as in the shell."""
+    out, seen = [], set()
+    for base, origin in [(d, "system") for d in system_dirs()] + [(user_dir(), "user")]:
+        if not base.is_dir():
+            continue
+        for p in sorted(base.glob("*.toml")):
+            try:
+                man = parse_manifest(p.read_text(), user=False)
+            except (OSError, InstallError):
+                continue
+            if man.id in seen:
+                continue
+            seen.add(man.id)
+            out.append((man, origin, p))
+    return out

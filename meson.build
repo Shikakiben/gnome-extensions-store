@@ -22,6 +22,7 @@ install_data('data' / app_id + '.desktop', install_dir: datadir / 'applications'
 install_data('data' / app_id + '.metainfo.xml', install_dir: datadir / 'metainfo')
 install_data('data' / app_id + '.mime.xml', install_dir: datadir / 'mime' / 'packages', rename: app_id + '.xml')
 install_data('data' / app_id + '.ShellKeys.gschema.xml', install_dir: datadir / 'glib-2.0' / 'schemas')
+install_data('data' / app_id + '.TunaKeys.gschema.xml', install_dir: datadir / 'glib-2.0' / 'schemas')
 install_subdir('data/icons/hicolor', install_dir: datadir / 'icons')
 
 desktop_validate = find_program('desktop-file-validate', required: false)

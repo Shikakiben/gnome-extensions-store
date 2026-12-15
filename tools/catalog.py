@@ -50,7 +50,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from extstore import installer, net, review  # noqa: E402
+from extstore import installer, net, review, tuna  # noqa: E402
 from extstore.model import CATEGORIES, UUID_RE  # noqa: E402
 from extstore.sources import ego, gitsource  # noqa: E402
 
@@ -338,6 +338,37 @@ def _blocking(rep, review_info: dict) -> list:
     return [f for f in rep.errors if f.code not in ok]
 
 
+def build_tuna_releases(uuid: str, e: dict, out: Path) -> tuple[list[dict], list[str]]:
+    """Releases of a Tuna Desktop extension. Each pins a prebuilt package
+    (<id>.toml and its program in a zip) per architecture by URL and sha256;
+    the package is downloaded, checked against that checksum and its own
+    manifest, and mirrored next to the catalog. Nothing here reads the
+    program: a reviewer must, and says so in the entry's review notes."""
+    releases, caps = [], None
+    for r in e.get("releases", []):
+        arch, url, digest = str(r.get("arch", "")), str(r.get("url", "")), str(r.get("sha256", "")).lower()
+        if arch not in ("x86_64", "aarch64"):
+            raise CatalogToolError(f"{uuid} {r.get('version')}: arch must be x86_64 or aarch64")
+        if not url.startswith("https://") or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise CatalogToolError(f"{uuid} {r.get('version')} {arch}: needs an https url and a sha256")
+        path = net.download_to_file(url, sha256=digest, suffix=".zip")
+        try:
+            insp = tuna.inspect_package(path)
+            if insp.manifest.id != uuid:
+                raise CatalogToolError(f"{uuid}: the package at {url} is {insp.manifest.id}")
+            if caps is not None and insp.manifest.capabilities != caps:
+                raise CatalogToolError(f"{uuid}: releases ask for different capabilities; list them separately")
+            caps = insp.manifest.capabilities
+            rel_path = Path("dl") / uuid / f"{r['version']}-{arch}{tuna.SUFFIX}"
+            (out / rel_path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, out / rel_path)
+        finally:
+            path.unlink(missing_ok=True)
+        releases.append({"version": str(r["version"]), "arch": arch, "shell_versions": [str(tuna.API_VERSION)],
+                         "download": str(rel_path), "sha256": digest})
+    return releases, caps or []
+
+
 def cmd_build(a) -> int:
     base = a.base_url.rstrip("/") + "/"
     out = Path(a.out)
@@ -371,7 +402,11 @@ def cmd_build(a) -> int:
             if e.get("icon"):
                 listing["icon"] = f"shots/{uuid}/{_mirror_image(e['icon'], shots_dir, 'icon')}"
             releases = []
-            for r in e.get("releases", []):
+            is_tuna = e.get("platform") == "tuna"
+            if is_tuna:
+                releases, listing["capabilities"] = build_tuna_releases(uuid, e, out)
+                listing["platform"] = "tuna"
+            for r in ([] if is_tuna else e.get("releases", [])):
                 if e.get("build"):
                     fetched, rep = build_at(src.get("git", ""), r.get("commit", ""), e["build"])
                 else:

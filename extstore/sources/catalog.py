@@ -85,6 +85,7 @@ def parse(data: dict, url: str, name: str = "") -> Catalog:
                 download=_abs(url, r["download"]),
                 sha256=str(r["sha256"]),
                 commit=str(r.get("commit", "")),
+                arch=str(r.get("arch", "")),
             ))
         src = e.get("source") or {}
         cat.listings.append(Listing(
@@ -101,6 +102,8 @@ def parse(data: dict, url: str, name: str = "") -> Catalog:
             releases=rels,
             categories=[str(c) for c in e.get("categories", [])],
             trust=Trust.CATALOG if reviewed else Trust.UNREVIEWED,
+            platform="tuna" if e.get("platform") == "tuna" else "gnome",
+            capabilities=[str(c) for c in e.get("capabilities", [])] if e.get("platform") == "tuna" else [],
             source_kind="catalog",
             source_name=cat.name,
             git_url=str(src.get("git", "")),

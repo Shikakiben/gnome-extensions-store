@@ -6,7 +6,8 @@ from __future__ import annotations
 
 from gi.repository import Adw, Gtk, Pango
 
-from .. import installer, links
+from .. import desktop, installer, links
+from .. import tuna as tunamod
 from ..model import Listing, Trust, shell_matches
 from .widgets import RemoteIcon, ScreenshotCarousel, TrustBadge
 
@@ -59,8 +60,12 @@ class DetailsPage(Adw.NavigationPage):
             st.add_css_class("warning-box" if inst.state == 3 or not inst.loaded else "dim-label")
             box.append(st)
 
+        tuna = l.platform == "tuna"
         if l.trust == Trust.UNREVIEWED:
             w = Gtk.Label(xalign=0, wrap=True, label=(
+                "Nobody has reviewed this extension's code. It runs as a program with the same access to "
+                "your files and accounts as you have, so install it only if you trust its author."
+                if tuna else
                 "Nobody has reviewed this extension's code. Extensions run inside GNOME Shell with the "
                 "same access to your session as you have, so install it only if you trust its author."))
             w.add_css_class("warning-box")
@@ -70,6 +75,9 @@ class DetailsPage(Adw.NavigationPage):
         if not compatible and not inst:
             v = self.win.store.shell_version
             w = Gtk.Label(xalign=0, wrap=True, label=(
+                f"This extension isn't built for this computer ({desktop.machine()}). It's built for "
+                f"{', '.join(sorted({r.arch for r in l.releases if r.arch})) or 'another extension API'}."
+                if tuna else
                 f"This extension doesn't list GNOME {v.split('.')[0] if v else ''} as supported. "
                 f"It lists {', '.join(l.supported_shells()[:6]) or 'no versions'}."))
             w.add_css_class("warning-box")
@@ -84,14 +92,29 @@ class DetailsPage(Adw.NavigationPage):
             d.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
             box.append(d)
 
+        caps = [(c, tunamod.CAPABILITIES.get(c, "")) for c in l.capabilities] or (inst.capabilities if inst else [])
+        if tuna or (inst and inst.platform == "tuna"):
+            g = Adw.PreferencesGroup(title="What it can do", description=(
+                "Enabling it grants exactly these. It runs as its own program and has no access to your "
+                "windows, keyboard, clipboard or screen through the shell." if caps else
+                "It asks for no capabilities, so it can't add anything to the shell."))
+            for name, what in caps:
+                g.add(Adw.ActionRow(title=what or name, subtitle=name))
+            box.append(g)
+
         # --- facts ----------------------------------------------------
         facts = Adw.PreferencesGroup(title="Details")
         version = (inst.version if inst else "") or (l.releases[0].version if l.releases else "")
         if version:
             facts.add(self._row("Version", version))
-        shells = l.supported_shells() or (inst.shell_versions if inst else [])
-        if shells:
-            facts.add(self._row("Works with GNOME", ", ".join(shells[:8])))
+        if tuna:
+            arches = sorted({r.arch for r in l.releases if r.arch})
+            if arches:
+                facts.add(self._row("Built for", ", ".join(arches)))
+        else:
+            shells = l.supported_shells() or (inst.shell_versions if inst else [])
+            if shells:
+                facts.add(self._row("Works with GNOME", ", ".join(shells[:8])))
         if l.license:
             facts.add(self._row("License", l.license))
         src = l.git_url or l.homepage or (inst.url if inst else "")
@@ -172,7 +195,7 @@ class DetailsPage(Adw.NavigationPage):
             box.append(b)
 
         add("Copy link to this page", f"{links.SCHEME}://extension/{l.uuid}")
-        if l.git_url:
+        if l.git_url and l.platform != "tuna":
             add("Copy install link", links.make_install_link(l.git_url, subdir=l.git_subdir))
         pop.set_child(box)
         return pop
@@ -185,6 +208,7 @@ def listing_for_installed(inst, origins: dict) -> Listing:
     return Listing(uuid=inst.uuid, name=inst.name, summary=inst.description.split("\n")[0],
                    description=inst.description, homepage=inst.url, git_url=o.get("git", "") or inst.url,
                    git_subdir=o.get("subdir", ""), trust=trust, source_kind=o.get("source", "local"),
+                   platform=inst.platform, capabilities=[n for n, _ in inst.capabilities],
                    source_name={"git": "A git repository", "file": "A zip file", "zip": "A zip link",
                                 "catalog": o.get("catalog", "A catalog")}.get(o.get("source", ""), ""))
 

@@ -30,7 +30,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends xvfb dbus python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 \
             webp-pixbuf-loader adwaita-icon-theme fonts-cantarell git
       - name: Take the screenshots
-        run: /usr/bin/python3 tools/screenshots.py
+        run: |
+          /usr/bin/python3 tools/screenshots.py
+          /usr/bin/python3 tools/screenshots.py --desktop tuna
       - uses: actions/upload-artifact@v4
         with:
           name: screenshots

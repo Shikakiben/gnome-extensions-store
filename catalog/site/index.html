@@ -63,7 +63,8 @@ function card(e) {
   if (shotUrl) kids.push(el("img", { src: shotUrl, alt: "", loading: "lazy" }));
   const title = el("h3", {}, icon ? [el("img", { src: icon, alt: "", loading: "lazy" }), e.name] : [e.name]);
   const shells = e.shell || [...new Set((e.releases || []).flatMap(r => r.shell_versions || []))].slice(-3);
-  const meta = [e.author, shells.length ? "GNOME " + shells.join(", ") : ""].filter(Boolean).join(" · ");
+  const isTuna = e.platform === "tuna";
+  const meta = [e.author, isTuna ? "Tuna Desktop" : shells.length ? "GNOME " + shells.join(", ") : ""].filter(Boolean).join(" · ");
   const actions = [el("a", { className: "btn", href: openApp(e.uuid), textContent: "Open in App" })];
   const egoLink = safe(e.link || (e.ego || {}).link || "");
   if (egoLink) actions.push(el("a", { className: "btn flat", href: egoLink, textContent: "extensions.gnome.org" }));
