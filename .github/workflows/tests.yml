@@ -26,3 +26,30 @@ jobs:
           glib-compile-schemas --strict --dry-run data/
       - name: Validate catalog entries
         run: python tools/catalog.py build --out /tmp/site --strict
+  ego-mirror:
+    # Talks to extensions.gnome.org, so an outage there shouldn't block a merge.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Copy the extensions.gnome.org listings
+        run: python tools/catalog.py ego-snapshot --out ego-snapshot.json
+      - name: Build the catalog with them
+        run: |
+          python tools/catalog.py build --out /tmp/site --strict --ego-snapshot ego-snapshot.json | tee build.log
+          python - <<'PY'
+          import json
+          idx = json.load(open("/tmp/site/index.json"))
+          for s in idx["sections"]:
+              print(f"{s['id']}: {len(s['uuids'])} extensions")
+          print("ego.json:", len(json.load(open("/tmp/site/ego.json"))["extensions"]), "listings")
+          PY
+          ! grep -q "::warning::section" build.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ego-snapshot
+          path: ego-snapshot.json
+          retention-days: 3

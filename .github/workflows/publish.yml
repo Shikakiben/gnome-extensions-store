@@ -1,10 +1,13 @@
 name: Publish catalog
 # Builds every reviewed release from source at its pinned commit and serves
 # the catalog, zips and screenshots from GitHub Pages. No other hosting.
+# Once a day it also refreshes the copy of extensions.gnome.org's listings.
 on:
   push:
     branches: [main]
-    paths: ["catalog/**", "tools/**", "extstore/**"]
+    paths: ["catalog/**", "tools/**", "extstore/**", ".github/workflows/publish.yml"]
+  schedule:
+    - cron: "17 6 * * *"
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,8 +27,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Copy the extensions.gnome.org listings
+        # A failed copy shouldn't stop the catalog's own extensions from publishing.
+        continue-on-error: true
+        run: python tools/catalog.py ego-snapshot --out ego-snapshot.json
       - name: Build the catalog
-        run: python tools/catalog.py build --out site --base-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
+        run: python tools/catalog.py build --out site $( [ -s ego-snapshot.json ] && echo --ego-snapshot ego-snapshot.json ) --base-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

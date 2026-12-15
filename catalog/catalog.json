@@ -2,7 +2,42 @@
   "name": "GNOME Extensions Store catalog",
   "submit_url": "https://github.com/tuna-os/gnome-extensions-store/issues/new?template=submit-extension.yml",
   "sections": [
-    {"id": "featured", "title": "Featured", "style": "banner", "uuids": []},
-    {"id": "picks", "title": "Picked by Reviewers", "style": "grid", "uuids": []}
+    {"id": "featured", "title": "Featured", "style": "banner", "uuids": [
+      "blur-my-shell@aunetx",
+      "tilingshell@ferrarodomenico.com",
+      "burn-my-windows@schneegans.github.com",
+      "search-light@icedman.github.com",
+      "desktop-cube@schneegans.github.com",
+      "paperwm@paperwm.github.com"
+    ]},
+    {"id": "essentials", "title": "Essentials", "style": "grid",
+     "subtitle": "Small additions most people end up wanting", "uuids": [
+      "appindicatorsupport@rgcjonas.gmail.com",
+      "dash-to-dock@micxgx.gmail.com",
+      "caffeine@patapon.info",
+      "clipboard-indicator@tudmotu.com",
+      "gsconnect@andyholmes.github.io",
+      "Vitals@CoreCoding.com",
+      "bluetooth-quick-connect@bjarosze.gmail.com",
+      "just-perfection-desktop@just-perfection"
+    ]},
+    {"id": "windows", "title": "Tiling and Windows", "style": "grid", "uuids": [
+      "tilingshell@ferrarodomenico.com",
+      "forge@jmmaranan.com",
+      "paperwm@paperwm.github.com",
+      "tiling-assistant@leleat-on-github",
+      "rounded-window-corners@fxgn",
+      "CoverflowAltTab@palatis.blogspot.com"
+    ]},
+    {"id": "panel", "title": "Panel and Desktop", "style": "grid", "uuids": [
+      "dash-to-panel@jderose9.github.com",
+      "arcmenu@arcmenu.com",
+      "logomenu@aryan_k",
+      "quick-settings-tweaks@qwreey",
+      "weatheroclock@CleoMenezesJr.github.io",
+      "user-theme@gnome-shell-extensions.gcampax.github.com"
+    ]},
+    {"id": "picks", "title": "Picked by Reviewers", "style": "grid",
+     "subtitle": "Reviewed and built by this catalog, outside extensions.gnome.org", "uuids": []}
   ]
 }

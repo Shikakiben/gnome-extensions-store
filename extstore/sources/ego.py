@@ -58,13 +58,71 @@ def listing_from_json(d: dict) -> Listing:
     )
 
 
-def query(search: str = "", *, sort: str = "popularity", page: int = 1,
-          shell_version: str | None = None, per_page: int = 24) -> tuple[list[Listing], int]:
+def catalog_entry(d: dict) -> dict:
+    """An EGO API record as a catalog entry with "origin": "ego", the shape
+    tools/catalog.py mirrors into the published catalog. The app installs
+    these through GNOME Shell from extensions.gnome.org, as for any EGO
+    listing."""
+    desc = (d.get("description") or "").strip()
+    rels = _releases(d.get("shell_version_map", {}))
+    entry = {
+        "uuid": d["uuid"],
+        "name": d.get("name") or d["uuid"],
+        "summary": desc.split("\n", 1)[0][:160],
+        "description": desc,
+        "author": d.get("creator", ""),
+        "homepage": d.get("url") or "",
+        "icon": _abs(d.get("icon")),
+        "screenshots": [{"url": _abs(d["screenshot"])}] if d.get("screenshot") else [],
+        "origin": "ego",
+        "ego": {"pk": d.get("pk"), "link": _abs(d.get("link")), "downloads": int(d.get("downloads") or 0)},
+        "releases": [{"version": r.version, "shell_versions": r.shell_versions,
+                      "ego_version_pk": r.ego_version_pk} for r in rels],
+    }
+    return entry
+
+
+def listing_from_entry(e: dict, source_name: str = "extensions.gnome.org") -> Listing:
+    """The reverse of catalog_entry, for entries read back from a catalog."""
+    ego_meta = e.get("ego") or {}
+    rels = []
+    for r in e.get("releases", []):
+        if isinstance(r, dict):
+            rels.append(Release(version=str(r.get("version", "")),
+                                shell_versions=[str(v) for v in r.get("shell_versions", [])],
+                                ego_version_pk=r.get("ego_version_pk")))
+    return Listing(
+        uuid=str(e["uuid"]),
+        name=str(e.get("name") or e["uuid"]),
+        summary=str(e.get("summary", "")),
+        description=str(e.get("description", "")),
+        author=str(e.get("author", "")),
+        homepage=str(e.get("homepage", "")),
+        icon=_abs(e.get("icon", "")),
+        screenshots=[Screenshot(_abs(s.get("url")), str(s.get("caption", "")))
+                     for s in e.get("screenshots", []) if isinstance(s, dict) and s.get("url")],
+        releases=rels,
+        categories=[str(c) for c in e.get("categories", [])],
+        trust=Trust.EGO,
+        source_kind="ego",
+        source_name=source_name,
+        git_url=str(e.get("homepage", "")),
+        reviewed_by="extensions.gnome.org",
+        popularity=int(ego_meta.get("downloads") or 0),
+    )
+
+
+def query_raw(search: str = "", *, sort: str = "popularity", page: int = 1,
+              shell_version: str | None = None, per_page: int = 24) -> dict:
     params = {"search": search, "sort": sort, "page": page, "n_per_page": per_page}
     if shell_version:
         params["shell_version"] = shell_version.split(".")[0]
-    url = f"{BASE}/extension-query/?{urllib.parse.urlencode(params)}"
-    data = net.fetch_json(url)
+    return net.fetch_json(f"{BASE}/extension-query/?{urllib.parse.urlencode(params)}")
+
+
+def query(search: str = "", *, sort: str = "popularity", page: int = 1,
+          shell_version: str | None = None, per_page: int = 24) -> tuple[list[Listing], int]:
+    data = query_raw(search, sort=sort, page=page, shell_version=shell_version, per_page=per_page)
     items = [listing_from_json(e) for e in data.get("extensions", []) if e.get("uuid")]
     return items, int(data.get("numpages", 1) or 1)
 

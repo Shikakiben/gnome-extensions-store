@@ -49,13 +49,26 @@ class Store:
         return cats
 
     def catalog_listings(self) -> list[Listing]:
-        seen, out = set(), []
+        """Every listing the catalogs carry, their own extensions first and
+        then their copies of extensions.gnome.org listings (left out when
+        extensions.gnome.org is turned off)."""
+        seen, own, mirrored = set(), [], []
         for c in self.catalogs:
             for l in c.listings:
-                if l.uuid not in seen:
-                    seen.add(l.uuid)
-                    out.append(l)
-        return out
+                if l.uuid in seen:
+                    continue
+                if l.source_kind == "ego":
+                    if self.cfg.use_ego:
+                        mirrored.append(l)
+                    continue
+                seen.add(l.uuid)
+                own.append(l)
+        mirrored = [l for l in mirrored if l.uuid not in seen and not seen.add(l.uuid)]
+        return own + mirrored
+
+    def own_listings(self, catalog) -> list[Listing]:
+        """A catalog's own extensions: those beyond extensions.gnome.org."""
+        return [l for l in catalog.listings if l.source_kind != "ego"]
 
     def find(self, uuid: str) -> Listing | None:
         for l in self.catalog_listings():
@@ -69,6 +82,8 @@ class Store:
         words = text.lower().split()
         out = []
         for l in self.catalog_listings():
+            if l.source_kind == "ego":
+                continue  # found by the extensions.gnome.org search instead
             hay = " ".join([l.name, l.summary, l.description, l.author, l.uuid, *l.categories]).lower()
             if all(w in hay for w in words):
                 out.append(l)

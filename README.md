@@ -1,9 +1,10 @@
 # GNOME Extensions Store
 
 An app store for GNOME Shell extensions: browse with screenshots, install, turn
-extensions on and off, open their settings, update and remove them. Install
-straight from GitHub, GitLab, Codeberg, SourceHut, any git server or a zip, and
-submit your own extension to a catalog without an extensions.gnome.org account.
+extensions on and off, open their settings, update and remove them. Out of the box
+it lists everything on extensions.gnome.org, and goes beyond it: install straight
+from GitHub, GitLab, Codeberg, SourceHut, any git server or a zip, and submit your
+own extension to a catalog without an extensions.gnome.org account.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/01-explore.png">
@@ -79,11 +80,24 @@ Check your extension against the review rules, fill in the listing and send it t
 
 ## How it works
 
-**Sources.** The app reads one or more *catalogs*: static `index.json` files that
-anyone can host (see [docs/catalog-format.md](docs/catalog-format.md)). This
-repository builds and publishes the default catalog on GitHub Pages. A
-distribution can ship its own curated front page in `catalogs.d/`, the way Bazaar
-does for Flatpaks. extensions.gnome.org can be browsed too, and can be switched off.
+**Sources.** extensions.gnome.org is on by default: the Explore page shows its
+popular and recently updated extensions, and search covers all of it. On top of
+that the app reads one or more *catalogs*: static `index.json` files that anyone
+can host (see [docs/catalog-format.md](docs/catalog-format.md)). This repository
+builds and publishes the default catalog on GitHub Pages
+([tuna-os.github.io/gnome-extensions-store](https://tuna-os.github.io/gnome-extensions-store/)).
+It holds two things:
+
+- curated sections for the front page (Featured, Essentials, Tiling and Windows,
+  Panel and Desktop) that mix extensions.gnome.org picks with the catalog's own;
+- extensions beyond extensions.gnome.org, reviewed and built from source by this
+  repository.
+
+Once a day the publish workflow also copies extensions.gnome.org's listings
+(names, summaries, icons, screenshots and supported GNOME versions, no code), so
+the web page lists all of it next to the catalog's own extensions. A distribution
+can ship its own curated front page in `catalogs.d/`, the way Bazaar does for
+Flatpaks. extensions.gnome.org can be switched off in the app.
 
 **Trust is always shown.** Every extension carries one of these labels:
 
@@ -134,6 +148,8 @@ code.
 ## Running from source
 
 Needs Python 3.11+, PyGObject, GTK 4.14+ and libadwaita 1.5+, and git.
+extensions.gnome.org screenshots are WebP, so install `webp-pixbuf-loader` to see
+them (Fedora Workstation and the GNOME Flatpak runtime include it).
 
 ```
 python3 -m extstore

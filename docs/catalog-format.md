@@ -37,6 +37,19 @@ built by `tools/catalog.py build` in this repository and served from GitHub Page
 }
 ```
 
+An entry with `"origin": "ego"` is a copy of an extensions.gnome.org listing,
+so curated sections can mix extensions.gnome.org extensions with the catalog's
+own. It has no downloads; the app installs it from extensions.gnome.org through
+GNOME Shell, and hides it when extensions.gnome.org is turned off:
+
+```json
+{"uuid": "dash-to-dock@micxgx.gmail.com", "name": "Dash to Dock", "origin": "ego",
+ "summary": "…", "author": "…", "icon": "https://extensions.gnome.org/…",
+ "screenshots": [{"url": "https://extensions.gnome.org/…"}],
+ "ego": {"pk": 307, "link": "https://extensions.gnome.org/extension/307/dash-to-dock/", "downloads": 0},
+ "releases": [{"version": "101", "shell_versions": ["49"], "ego_version_pk": 12345}]}
+```
+
 Rules the app applies:
 
 - Relative URLs are resolved against the `index.json` URL.
@@ -55,7 +68,11 @@ checks, packs it the way `gnome-extensions pack` does (with fixed timestamps, so
 same commit always gives the same zip and checksum), copies the screenshots and
 fills in `download` and `sha256`.
 
-Section order and titles live in `catalog/catalog.json`.
+Section order and titles live in `catalog/catalog.json`. A section may name
+extensions.gnome.org extensions by uuid. The publish workflow runs
+`tools/catalog.py ego-snapshot` once a day, and `build --ego-snapshot` copies the
+named listings into `index.json` and writes `ego.json`, the slimmer list of every
+extensions.gnome.org listing that the web page shows.
 
 ## Distributor catalogs
 

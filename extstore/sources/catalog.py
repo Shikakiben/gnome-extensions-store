@@ -17,7 +17,9 @@ Format (version 1), see docs/catalog-format.md:
                    "download": "https://.../uuid-v3.shell-extension.zip", "sha256": "..."}]
   }]
 }
-Downloads are refused unless their sha256 matches.
+Downloads are refused unless their sha256 matches. Entries with
+"origin": "ego" are copies of extensions.gnome.org listings; they carry no
+downloads and install from extensions.gnome.org.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from dataclasses import dataclass, field
 
 from .. import net
 from ..model import Listing, Release, Screenshot, Trust
+from . import ego as ego_mod
 
 
 @dataclass
@@ -63,6 +66,12 @@ def parse(data: dict, url: str, name: str = "") -> Catalog:
                   submit_url=str(data.get("submit_url", "")))
     for e in data.get("extensions", []):
         if not isinstance(e, dict) or not e.get("uuid") or not e.get("name"):
+            continue
+        if e.get("origin") == "ego":
+            # A copy of an extensions.gnome.org listing, so curated sections
+            # can mix EGO extensions with the catalog's own. Installed from
+            # EGO through GNOME Shell, never from this catalog.
+            cat.listings.append(ego_mod.listing_from_entry(e))
             continue
         review = e.get("review") or {}
         reviewed = review.get("status") == "reviewed"

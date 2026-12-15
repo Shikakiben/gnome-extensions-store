@@ -157,7 +157,8 @@ def check_tree(root: Path) -> Report:
         files.append(rel)
         size = p.stat().st_size
         total += size
-        head = p.open("rb").read(4)
+        with p.open("rb") as fh:
+            head = fh.read(4)
         if p.suffix in BINARY_EXT or head == b"\x7fELF" or head[:2] == b"MZ":
             add(ERROR, "binary", "Compiled programs and libraries aren't allowed; reviewers can't read them.",
                 str(rel))

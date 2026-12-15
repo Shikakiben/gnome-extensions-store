@@ -70,6 +70,7 @@ class MainWindow(Adw.ApplicationWindow):
         root_view.add_top_bar(self.search_bar)
 
         self.banner = Adw.Banner(button_label="Sources")
+        self.banner.set_use_markup(False)  # error text is shown as written
         self.banner.connect("button-clicked", lambda *_: self.activate_action("win.sources"))
         root_view.add_top_bar(self.banner)
 
@@ -217,7 +218,7 @@ class MainWindow(Adw.ApplicationWindow):
         problems = list(self.store.catalog_errors)
         if ego_err:
             problems.append(f"extensions.gnome.org: {ego_err}")
-        self.banner.set_title(GLib.markup_escape_text("Some sources couldn't be loaded. " + "; ".join(problems)[:200])
+        self.banner.set_title(("Some sources couldn't be loaded. " + "; ".join(problems))[:240]
                               if problems else "")
         self.banner.set_revealed(bool(problems))
 
@@ -226,7 +227,9 @@ class MainWindow(Adw.ApplicationWindow):
         clamp.set_child(box)
         by_uuid = {l.uuid: l for l in self.store.catalog_listings()}
         for l in popular + recent:
-            by_uuid.setdefault(l.uuid, l)
+            # Live data from extensions.gnome.org beats a catalog's copy of it.
+            if l.uuid not in by_uuid or by_uuid[l.uuid].source_kind == "ego":
+                by_uuid[l.uuid] = l
         shown_any = False
 
         for cat in self.store.catalogs:
@@ -239,11 +242,11 @@ class MainWindow(Adw.ApplicationWindow):
                     box.append(self._banner_carousel(items))
                 else:
                     box.append(self._section(sec.title, items, sec.subtitle))
-            listed = [l for l in cat.listings]
+            listed = self.store.own_listings(cat)
             if listed:
                 shown_any = True
-                box.append(self._section(f"From {cat.name}", listed,
-                                         "Reviewed by the catalog's maintainers, with pinned downloads"))
+                box.append(self._section(f"Beyond extensions.gnome.org: {cat.name}", listed,
+                                         "Extensions this catalog lists itself, with pinned downloads"))
         if popular:
             shown_any = True
             box.append(self._section("Popular on extensions.gnome.org", popular[:12]))

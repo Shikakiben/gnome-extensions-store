@@ -3,56 +3,116 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GNOME Extensions Store catalog</title>
+<title>GNOME Extensions Store</title>
 <style>
-  :root { color-scheme: light dark; --bg: #fafafb; --card: #fff; --fg: #1e1e22; --dim: #6a6a72; --accent: #3584e4; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #222226; --card: #2e2e32; --fg: #eee; --dim: #a0a0a8; } }
+  :root { color-scheme: light dark; --bg: #fafafb; --card: #fff; --fg: #1e1e22; --dim: #6a6a72; --accent: #3584e4; --line: #0001; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #222226; --card: #2e2e32; --fg: #eee; --dim: #a0a0a8; --line: #fff1; } }
   body { margin: 0; font: 15px/1.5 Cantarell, "Inter", system-ui, sans-serif; background: var(--bg); color: var(--fg); }
-  header, main { max-width: 1040px; margin: 0 auto; padding: 24px; }
-  header p { color: var(--dim); max-width: 640px; }
-  .btn { display: inline-block; padding: 8px 18px; border-radius: 99px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; }
+  header, main { max-width: 1080px; margin: 0 auto; padding: 24px; }
+  header p { color: var(--dim); max-width: 680px; }
+  h2.section { margin: 36px 0 4px; font-size: 20px; }
+  p.sub { margin: 0 0 14px; color: var(--dim); }
+  .btn { display: inline-block; padding: 7px 16px; border-radius: 99px; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; font-size: 14px; }
   .btn.flat { background: transparent; color: var(--accent); border: 1px solid currentColor; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 16px; }
   .card { background: var(--card); border-radius: 14px; overflow: hidden; box-shadow: 0 1px 3px #0002; display: flex; flex-direction: column; }
-  .card img { width: 100%; aspect-ratio: 16/9; object-fit: cover; background: #0001; }
-  .card div { padding: 14px 16px; flex: 1; display: flex; flex-direction: column; gap: 6px; }
-  .card h2 { margin: 0; font-size: 17px; }
+  .card > img { width: 100%; aspect-ratio: 16/9; object-fit: cover; background: var(--line); }
+  .card .body { padding: 12px 16px 16px; flex: 1; display: flex; flex-direction: column; gap: 6px; }
+  .card h3 { margin: 0; font-size: 16px; display: flex; gap: 8px; align-items: center; }
+  .card h3 img { width: 24px; height: 24px; }
   .card p { margin: 0; color: var(--dim); flex: 1; }
   .meta { font-size: 13px; color: var(--dim); }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+  .badge { font-size: 12px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--dim); }
+  input[type=search] { width: 100%; max-width: 480px; padding: 9px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--fg); font: inherit; margin-bottom: 14px; }
+  #more { margin: 18px auto 0; display: block; cursor: pointer; }
 </style>
 </head>
 <body>
 <header>
-  <h1>GNOME Extensions Store catalog</h1>
-  <p>Every extension here was read by a catalog reviewer at an exact commit, and every download is checked against its sha256 before it's installed.
-     Open one in the GNOME Extensions Store app to install it.</p>
+  <h1>GNOME Extensions Store</h1>
+  <p>Everything on extensions.gnome.org, plus extensions it doesn't carry. Extensions listed by this catalog itself were read by a reviewer at an exact commit,
+     and every download is checked against its sha256 before it's installed. Open any extension in the GNOME Extensions Store app to install it.</p>
   <a class="btn" id="add">Add This Catalog to the App</a>
   <a class="btn flat" id="submit">Submit an Extension</a>
 </header>
-<main><div class="grid" id="list"></div></main>
+<main>
+  <div id="sections"></div>
+  <h2 class="section">Beyond extensions.gnome.org</h2>
+  <p class="sub">Extensions this catalog builds and publishes itself.</p>
+  <div class="grid" id="own"></div>
+  <h2 class="section">Everything on extensions.gnome.org</h2>
+  <p class="sub" id="ego-sub">Loading…</p>
+  <input type="search" id="q" placeholder="Search extensions.gnome.org" aria-label="Search extensions.gnome.org">
+  <div class="grid" id="ego"></div>
+  <a class="btn flat" id="more" hidden>Show More</a>
+</main>
 <script>
 "use strict";
 const base = new URL("index.json", location.href);
 document.getElementById("add").href = "gnome-extensions-store://catalog?url=" + encodeURIComponent(base.href);
 const el = (tag, props = {}, kids = []) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const safe = (u, rel) => { try { const x = new URL(u, rel || base); return x.protocol === "https:" ? x.href : ""; } catch { return ""; } };
+const openApp = uuid => "gnome-extensions-store://extension/" + encodeURIComponent(uuid);
+
+function card(e) {
+  const isEgo = e.origin === "ego" || e.link !== undefined;
+  const shotUrl = safe(e.screenshot || ((e.screenshots || [])[0] || {}).url || "");
+  const icon = safe(e.icon || "");
+  const kids = [];
+  if (shotUrl) kids.push(el("img", { src: shotUrl, alt: "", loading: "lazy" }));
+  const title = el("h3", {}, icon ? [el("img", { src: icon, alt: "", loading: "lazy" }), e.name] : [e.name]);
+  const shells = e.shell || [...new Set((e.releases || []).flatMap(r => r.shell_versions || []))].slice(-3);
+  const meta = [e.author, shells.length ? "GNOME " + shells.join(", ") : ""].filter(Boolean).join(" · ");
+  const actions = [el("a", { className: "btn", href: openApp(e.uuid), textContent: "Open in App" })];
+  const egoLink = safe(e.link || (e.ego || {}).link || "");
+  if (egoLink) actions.push(el("a", { className: "btn flat", href: egoLink, textContent: "extensions.gnome.org" }));
+  kids.push(el("div", { className: "body" }, [
+    title,
+    el("p", { textContent: e.summary || "" }),
+    el("span", { className: "meta" }, [meta, " ", el("span", { className: "badge", textContent: isEgo ? "extensions.gnome.org" : "This catalog" })]),
+    el("div", { className: "actions" }, actions),
+  ]));
+  return el("article", { className: "card" }, kids);
+}
+
 fetch(base).then(r => r.json()).then(cat => {
   if (cat.submit_url && cat.submit_url.startsWith("https://")) document.getElementById("submit").href = cat.submit_url;
-  const list = document.getElementById("list");
-  for (const e of cat.extensions || []) {
-    const shot = (e.screenshots || [])[0];
-    const rel = (e.releases || []).at(-1) || {};
-    const kids = [];
-    if (shot) kids.push(el("img", { src: new URL(shot.url, base).href, alt: shot.caption || e.name, loading: "lazy" }));
-    kids.push(el("div", {}, [
-      el("h2", { textContent: e.name }),
-      el("p", { textContent: e.summary || "" }),
-      el("span", { className: "meta", textContent: [e.author, rel.shell_versions && rel.shell_versions.length ? "GNOME " + rel.shell_versions.join(", ") : ""].filter(Boolean).join(" · ") }),
-      el("a", { className: "btn", href: "gnome-extensions-store://extension/" + encodeURIComponent(e.uuid), textContent: "Open in App" }),
-    ]));
-    list.append(el("article", { className: "card" }, kids));
+  const byUuid = Object.fromEntries((cat.extensions || []).map(e => [e.uuid, e]));
+  const sections = document.getElementById("sections");
+  for (const s of cat.sections || []) {
+    const items = (s.uuids || []).map(u => byUuid[u]).filter(Boolean);
+    if (!items.length) continue;
+    sections.append(el("h2", { className: "section", textContent: s.title }));
+    if (s.subtitle) sections.append(el("p", { className: "sub", textContent: s.subtitle }));
+    sections.append(el("div", { className: "grid" }, items.map(card)));
   }
-  if (!list.children.length) list.append(el("p", { textContent: "No extensions yet. Be the first to submit one." }));
+  const own = document.getElementById("own");
+  for (const e of cat.extensions || []) if (e.origin !== "ego") own.append(card(e));
+  if (!own.children.length) own.append(el("p", { className: "sub", textContent: "None yet. Submit one, and it shows up here once it's reviewed." }));
 });
+
+const PAGE = 48;
+let all = [], shown = [], limit = PAGE;
+function render() {
+  const grid = document.getElementById("ego");
+  grid.replaceChildren(...shown.slice(0, limit).map(card));
+  document.getElementById("more").hidden = shown.length <= limit;
+}
+fetch(new URL("ego.json", base)).then(r => r.ok ? r.json() : Promise.reject()).then(ego => {
+  all = ego.extensions || [];
+  shown = all;
+  const when = ego.fetched ? " Copied " + ego.fetched.slice(0, 10) + "." : "";
+  document.getElementById("ego-sub").textContent = all.length + " extensions, most downloaded first." + when;
+  render();
+}).catch(() => { document.getElementById("ego-sub").textContent = "Couldn't load the copy of extensions.gnome.org."; });
+document.getElementById("q").addEventListener("input", ev => {
+  const words = ev.target.value.toLowerCase().split(/\s+/).filter(Boolean);
+  shown = words.length ? all.filter(e => { const hay = (e.name + " " + e.summary + " " + e.author + " " + e.uuid).toLowerCase(); return words.every(w => hay.includes(w)); }) : all;
+  limit = PAGE;
+  render();
+});
+document.getElementById("more").addEventListener("click", () => { limit += PAGE; render(); });
 </script>
 </body>
 </html>
