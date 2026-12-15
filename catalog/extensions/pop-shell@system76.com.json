@@ -1,0 +1,48 @@
+{
+  "uuid": "pop-shell@system76.com",
+  "name": "Pop Shell",
+  "summary": "Keyboard-driven auto-tiling from System76's Pop!_OS",
+  "description": "Pop Shell tiles windows automatically as you open them, or lets you arrange them by hand, and moves focus and windows with the keyboard. This build packs the extension only: the launcher plugins and the script that sets up its keyboard shortcuts in GNOME Settings aren't included, so set shortcuts from its own settings.",
+  "author": "System76",
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/pop-os/shell",
+  "categories": [
+    "Windows"
+  ],
+  "screenshots": [
+    {
+      "url": "https://raw.githubusercontent.com/pop-os/shell/7898b65c20735057faf0797f8ed056704ca55f0d/screenshot.webp",
+      "caption": "Tiled windows with Pop Shell"
+    }
+  ],
+  "source": {
+    "git": "https://github.com/pop-os/shell",
+    "subdir": ""
+  },
+  "build": {
+    "image": "docker.io/library/node:22-bookworm",
+    "commands": [
+      "apt-get update -qq",
+      "apt-get install -y -qq --no-install-recommends libglib2.0-bin make",
+      "npm install -g --silent typescript@5.8.3",
+      "make compile"
+    ],
+    "output": "_build"
+  },
+  "review": {
+    "status": "reviewed",
+    "by": "Claude for hanthor",
+    "date": "2026-12-15",
+    "notes": "Pinned commit and build recipe read in a static skim; the build runs in a throwaway container on GitHub.",
+    "accepted": {
+      "legacy-imports": "Uses imports.byteArray and imports.gi.Mtk, which GNOME Shell 45 to 50 still provide; no imports.ui or imports.misc.",
+      "gtk-in-shell": "Imports Gdk only for Gdk.RGBA color parsing and key names, as the Pop!_OS, Ubuntu and Fedora packages of Pop Shell do."
+    }
+  },
+  "releases": [
+    {
+      "version": "2",
+      "commit": "7898b65c20735057faf0797f8ed056704ca55f0d"
+    }
+  ]
+}

@@ -79,6 +79,73 @@ class TestCatalogTool(Env):
         c = catalog.parse(idx, (self.tmp / "site" / "index.json").as_uri())
         self.assertEqual(c.listings[0].releases[0].sha256, rel["sha256"])
 
+    def _commit_fixture(self, sub=""):
+        repo = self.tmp / "upstream"
+        (repo / sub).parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["cp", "-r", str(FIXTURE), str(repo / sub) if sub else str(repo)], check=True)
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@e",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@e")
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-qm", "v1"], check=True, env=env)
+        return repo, subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True,
+                                    capture_output=True, text=True).stdout.strip()
+
+    def test_build_from_source(self):
+        os.environ["EXTSTORE_ALLOW_FILE_GIT"] = "1"
+        os.environ["EXTSTORE_BUILD_RUNNER"] = "local"
+        repo, commit = self._commit_fixture("src")
+        cat = self.tmp / "cat"
+        (cat / "extensions").mkdir(parents=True)
+        (cat / "catalog.json").write_text(json.dumps({"name": "Test", "sections": [
+            {"id": "p", "title": "Picks", "uuids": ["hello@extstore.example"]}]}))
+        entry = {
+            "uuid": "hello@extstore.example", "name": "Hello", "summary": "Waves.",
+            "source": {"git": f"file://{repo}", "subdir": ""},
+            "build": {"image": "docker.io/library/debian:trixie", "output": "_build",
+                      "commands": ["cp -r src _build",
+                                   "printf '#!/usr/bin/env gjs\\nprint(1);\\n' > _build/helper.js",
+                                   "chmod 755 _build/helper.js",
+                                   "ln -s /etc/hostname _build/outside.txt"]},
+            "review": {"status": "reviewed", "by": "someone", "date": "2026-12-15"},
+            "releases": [{"version": "1", "commit": commit}]}
+        (cat / "extensions" / "hello@extstore.example.json").write_text(json.dumps(entry))
+        code, out = self.run_tool("build", "--out", str(self.tmp / "site"), "--catalog-dir", str(cat), "--strict")
+        self.assertEqual(code, 0, out)
+        idx = json.loads((self.tmp / "site" / "index.json").read_text())
+        ext = idx["extensions"][0]
+        self.assertTrue(ext["built_from_source"])
+        zpath = self.tmp / "site" / ext["releases"][0]["download"]
+        import zipfile
+        with zipfile.ZipFile(zpath) as zf:
+            modes = {i.filename: (i.external_attr >> 16) & 0o777 for i in zf.infolist()}
+        # The separate program keeps its exec bit; everything else doesn't get one.
+        self.assertEqual(modes["helper.js"], 0o755)
+        self.assertEqual(modes["metadata.json"], 0o644)
+        self.assertNotIn("outside.txt", modes)
+        from extstore import installer
+        insp = installer.inspect_zip(zpath)
+        dest = self.tmp / "installed"
+        installer._extract(zpath, insp, dest)
+        self.assertEqual((dest / "helper.js").stat().st_mode & 0o777, 0o755)
+        self.assertEqual((dest / "metadata.json").stat().st_mode & 0o777, 0o644)
+
+        # An output folder outside the checkout is refused.
+        entry["build"]["output"] = "../.."
+        with self.assertRaises(tool.CatalogToolError):
+            tool.build_at(f"file://{repo}", commit, entry["build"])
+        # So is a recipe with no image.
+        with self.assertRaises(tool.CatalogToolError):
+            tool.build_at(f"file://{repo}", commit, {"commands": ["true"], "output": "src"})
+
+    def test_reviewer_can_accept_packaging_rules_only(self):
+        from extstore import review as rv
+        rep = rv.Report([rv.Finding(rv.ERROR, "legacy-imports", "x"), rv.Finding(rv.ERROR, "eval", "y")], {})
+        self.assertEqual([f.code for f in tool._blocking(rep, {})], ["legacy-imports", "eval"])
+        accepted = {"accepted": {"legacy-imports": "read it", "eval": "trust me"}}
+        self.assertEqual([f.code for f in tool._blocking(rep, accepted)], ["eval"])
+        self.assertEqual(len(tool._blocking(rep, {"accepted": {"legacy-imports": " "}})), 2)
+
     def test_rejects_short_commit(self):
         with self.assertRaises(tool.CatalogToolError):
             tool.fetch_at("https://example.org/x.git", "abc123")

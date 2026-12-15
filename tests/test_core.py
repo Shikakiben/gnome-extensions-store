@@ -177,6 +177,27 @@ class TestReview(Env):
             self.assertIn(c, codes)
         self.assertFalse(rep.passed)
 
+    def test_separate_gjs_program_may_use_gtk(self):
+        from extstore import review
+        ext = self.tmp / "ext"
+        shutil.copytree(FIXTURE, ext)
+        (ext / "renderer").mkdir()
+        (ext / "renderer" / "main.js").write_text(
+            "#!/usr/bin/env -S gjs -m\nimport Gtk from 'gi://Gtk';\nimport {x} from './util.js';\n")
+        (ext / "renderer" / "util.js").write_text("import Gdk from 'gi://Gdk';\nexport const x = 1;\n")
+        (ext / "auto.js").write_text("export class A { eval() { return 1; } run() { this.eval(); } }\n")
+        (ext / "classic.js").write_text("#!/usr/bin/env gjs\nimports.gi.versions.Gtk = '4.0';\n"
+                                        "const {Gtk} = imports.gi;\n")
+        rep = review.check_tree(ext)
+        self.assertTrue(rep.passed, rep.to_markdown())
+        self.assertNotIn("eval", {f.code for f in rep.findings})
+        self.assertNotIn("legacy-imports", {f.code for f in rep.findings})
+        # The same GTK import reached from extension.js is still refused.
+        (ext / "extension.js").write_text((FIXTURE / "extension.js").read_text()
+                                          + "\nimport {x} from './renderer/util.js';\n")
+        rep = review.check_tree(ext)
+        self.assertIn("gtk-in-shell", {f.code for f in rep.findings})
+
 
 class TestCatalogAndStore(Env):
     def _catalog(self, sha):

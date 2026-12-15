@@ -185,15 +185,48 @@ def check_tree(root: Path) -> Report:
                     str(x.relative_to(root)))
 
     # --- code ---------------------------------------------------------------
-    prefs_side = {Path("prefs.js")}
-    # Files only imported from prefs.js count as prefs-side too.
-    pj = root / "prefs.js"
+    # Which side each file runs on: inside GNOME Shell (reached from
+    # extension.js), in the preferences window (reached only from prefs.js),
+    # or in a separate gjs program (a "#!...gjs" script the extension starts
+    # as its own process, like a video renderer or a dialog). Only the first
+    # may not load GTK; only the second may not load Shell modules.
+    def _imports(rel: Path) -> set[Path]:
+        txt = (root / rel).read_text(errors="replace")
+        out = set()
+        for m in re.finditer(r"""(?:from\s+|import\s*\(\s*)['"](\.{1,2}/[^'"]+)['"]""", txt):
+            target = (rel.parent / m.group(1))
+            parts = []
+            for part in target.parts:
+                if part == "..":
+                    if parts:
+                        parts.pop()
+                elif part != ".":
+                    parts.append(part)
+            out.add(Path(*parts) if parts else Path("."))
+        return out
+
+    def _reach(starts) -> set[Path]:
+        seen, todo = set(), [s for s in starts if (root / s).is_file()]
+        while todo:
+            cur = todo.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            todo.extend(t for t in _imports(cur) if (root / t).is_file() and t not in seen)
+        return seen
+
+    all_js = [p.relative_to(root) for p in sorted(root.rglob("*.js")) if p.is_file()
+              and not any(x in (".git", "node_modules") for x in p.relative_to(root).parts)]
+    standalone_mains = []
+    for rel in all_js:
+        with (root / rel).open("rb") as fh:
+            first = fh.readline(200)
+        if first.startswith(b"#!") and b"gjs" in first:
+            standalone_mains.append(rel)
+    shell_side = _reach([Path("extension.js")])
+    prefs_side = _reach([Path("prefs.js")]) - shell_side
+    standalone = _reach(standalone_mains) - shell_side
     ext_src = (root / "extension.js").read_text(errors="replace") if (root / "extension.js").exists() else ""
-    if pj.exists():
-        for m in re.finditer(r"from\s+['\"]\./([^'\"]+)['\"]", pj.read_text(errors="replace")):
-            dep = Path(m.group(1))
-            if dep.name not in ext_src:
-                prefs_side.add(dep)
 
     connects = disconnects = timeouts = removes = 0
     total_log = 0
@@ -202,18 +235,22 @@ def check_tree(root: Path) -> Report:
         src = _strip_comments(raw)
         name = str(rel)
         is_prefs = rel in prefs_side
+        is_standalone = rel in standalone
 
         lines = raw.splitlines() or [""]
         long_lines = sum(1 for l in lines if len(l) > 500)
         if long_lines and (long_lines > 3 or len(raw) / max(len(lines), 1) > 300):
             add(ERROR, "minified", "Code looks minified or obfuscated; reviewers need readable source.", name)
 
-        for pat, msg in ((r"\beval\s*\(", "eval() runs arbitrary strings as code."),
+        # eval(...) itself, not a method called or defined as "eval".
+        for pat, msg in ((r"(?<![.\w$])eval\s*\((?!\s*\)\s*\{)", "eval() runs arbitrary strings as code."),
                          (r"\bnew\s+Function\s*\(", "new Function() runs arbitrary strings as code.")):
             for ln in _lines_matching(src, pat):
                 add(ERROR, "eval", msg, name, ln)
 
-        if not is_prefs:
+        if is_standalone:
+            pass  # its own gjs process: GTK is fine there, Shell modules aren't loaded
+        elif not is_prefs:
             for mod in PREFS_ONLY:
                 for ln in _lines_matching(src, re.escape(mod) + r"(['\"/?]|\b)"):
                     add(ERROR, "gtk-in-shell", f"{mod} can't be loaded inside GNOME Shell; use it only in "
@@ -223,7 +260,9 @@ def check_tree(root: Path) -> Report:
                 for ln in _lines_matching(src, re.escape(mod)):
                     add(ERROR, "shell-in-prefs", f"{mod} isn't available in the preferences window.", name, ln)
 
-        if modern:
+        # A separate gjs program may be a classic script, where imports is the
+        # only way in; the rule is GNOME Shell's loader's, not gjs's.
+        if modern and not is_standalone:
             for pat in LEGACY:
                 for ln in _lines_matching(src, pat):
                     add(ERROR, "legacy-imports", "GNOME 45+ extensions must use ES module imports, not the "

@@ -1,0 +1,49 @@
+{
+  "uuid": "hanabi-extension@jeffshee.github.io",
+  "name": "Hanabi",
+  "summary": "Live video wallpapers for GNOME",
+  "description": "Hanabi plays a video as your desktop wallpaper, with options to pause it when a window is maximized or on battery. It runs its video player as a separate small program next to GNOME Shell.",
+  "author": "jeffshee",
+  "license": "GPL-3.0-or-later",
+  "homepage": "https://github.com/jeffshee/gnome-ext-hanabi",
+  "categories": [
+    "Appearance"
+  ],
+  "screenshots": [
+    {
+      "url": "https://i3.ytimg.com/vi/BWjXl4h9_BA/maxresdefault.jpg",
+      "caption": "A video playing as the wallpaper"
+    }
+  ],
+  "source": {
+    "git": "https://github.com/jeffshee/gnome-ext-hanabi",
+    "subdir": ""
+  },
+  "build": {
+    "image": "docker.io/library/debian:trixie",
+    "commands": [
+      "apt-get update -qq",
+      "apt-get install -y -qq --no-install-recommends meson ninja-build gettext libglib2.0-bin",
+      "meson setup .build --prefix=/src/_out",
+      "ninja -C .build install",
+      "ext=_out/share/gnome-shell/extensions/hanabi-extension@jeffshee.github.io",
+      "mkdir -p \"$ext/schemas\"",
+      "cp src/schemas/*.gschema.xml \"$ext/schemas/\"",
+      "glib-compile-schemas \"$ext/schemas\"",
+      "chmod 755 \"$ext/renderer/renderer.js\""
+    ],
+    "output": "_out/share/gnome-shell/extensions/hanabi-extension@jeffshee.github.io"
+  },
+  "review": {
+    "status": "reviewed",
+    "by": "Claude for hanthor",
+    "date": "2026-12-15",
+    "notes": "Pinned commit and build recipe read in a static skim; the build runs in a throwaway container on GitHub."
+  },
+  "releases": [
+    {
+      "version": "1",
+      "commit": "a5c0272973b91813fcf7b943d475bff2f830696d"
+    }
+  ]
+}

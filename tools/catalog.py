@@ -37,8 +37,11 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 from datetime import datetime, timezone
@@ -76,6 +79,89 @@ def fetch_at(repo: str, commit: str, subdir: str = ""):
         fetched.cleanup()
         raise CatalogToolError(f"Fetched {fetched.commit}, not the pinned commit {commit}.")
     rep = review.check_tree(fetched.source_tree) if fetched.source_tree else review.Report([], {})
+    return fetched, rep
+
+
+BUILD_TIMEOUT = 20 * 60
+IMAGE_RE = re.compile(r"^[a-z0-9.-]+(/[a-z0-9._-]+)+(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]{64})?$")
+
+
+def _run_recipe(tree: Path, build: dict) -> None:
+    """Run an entry's build commands in a throwaway container with the source
+    mounted, nothing else: no tokens, no secrets, no host files. The commands
+    come from the entry file in this repository, which a maintainer reviewed
+    along with the pinned commit."""
+    image = str(build.get("image", ""))
+    commands = [str(c) for c in build.get("commands", [])]
+    if not IMAGE_RE.match(image) or not commands:
+        raise CatalogToolError("A build needs a container image and at least one command.")
+    script = "set -euo pipefail\n" + "\n".join(commands) + "\n"
+    runner = os.environ.get("EXTSTORE_BUILD_RUNNER", "docker")
+    if runner == "local":  # tests only: runs the commands on this machine
+        cmd = ["bash", "-c", script]
+        cwd = tree
+    else:
+        if not shutil.which("docker"):
+            raise CatalogToolError("Building from source needs docker.")
+        owner = f"{os.getuid()}:{os.getgid()}"
+        # Hand the files back to this user so they can be cleaned up afterwards.
+        script += f"chown -R {owner} /src\n"
+        cmd = ["docker", "run", "--rm", "--pull", "missing", "-v", f"{tree}:/src", "-w", "/src",
+               "-e", "HOME=/tmp", "--entrypoint", "bash", image, "-c", script]
+        cwd = None
+    print(f"building in {image}: " + " && ".join(shlex.quote(c) for c in commands), flush=True)
+    try:
+        subprocess.run(cmd, cwd=cwd, check=True, timeout=BUILD_TIMEOUT, stdin=subprocess.DEVNULL,
+                       env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/tmp")})
+    except subprocess.CalledProcessError as e:
+        raise CatalogToolError(f"The build failed (exit {e.returncode}).") from e
+    except subprocess.TimeoutExpired as e:
+        raise CatalogToolError("The build took longer than 20 minutes.") from e
+
+
+def build_at(repo: str, commit: str, build: dict):
+    """Clone at one commit, build it with the entry's recipe, pack the output
+    folder and check it. Returns (Fetched, Report)."""
+    if not SHA_RE.match(commit):
+        raise CatalogToolError("Use the full 40-character commit id, so the code can't change later.")
+    gref = gitsource.parse(repo, commit, ".")
+    if urllib.parse.urlparse(gref.clone_url).scheme not in ("https", "file"):
+        raise CatalogToolError("Use an https link to the repository.")
+    work = Path(tempfile.mkdtemp(prefix="extstore-build-"))
+    tree = work / "src"
+    # Symlinks stay as the project has them, since builds rely on them; any
+    # left in the output are removed before this machine reads it.
+    git = ["git", "-c",
+           "protocol.file.allow=" + ("always" if os.environ.get("EXTSTORE_ALLOW_FILE_GIT") == "1" else "never")]
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    try:
+        subprocess.run(git + ["init", "-q", str(tree)], check=True, env=env)
+        subprocess.run(git + ["-C", str(tree), "fetch", "-q", "--depth", "1", gref.clone_url, commit],
+                       check=True, env=env, timeout=300)
+        subprocess.run(git + ["-C", str(tree), "checkout", "-q", "FETCH_HEAD"], check=True, env=env)
+        got = subprocess.run(git + ["-C", str(tree), "rev-parse", "HEAD"], check=True, env=env,
+                             capture_output=True, text=True).stdout.strip()
+        if got != commit:
+            raise CatalogToolError(f"Fetched {got}, not the pinned commit {commit}.")
+        _run_recipe(tree, build)
+        out_rel = str(build.get("output", "")).strip("/")
+        out = (tree / out_rel).resolve() if out_rel else None
+        if out is None or tree.resolve() not in out.parents or not out.is_dir():
+            raise CatalogToolError(f"The build didn't produce the folder {out_rel or '(none given)'}.")
+        for dirpath, dirnames, filenames in os.walk(out):
+            for n in dirnames + filenames:
+                if os.path.islink(os.path.join(dirpath, n)):
+                    os.unlink(os.path.join(dirpath, n))
+            dirnames[:] = [d for d in dirnames if os.path.isdir(os.path.join(dirpath, d))]
+        root = installer.find_extension_root(out)
+        zip_path = work / "built.shell-extension.zip"
+        installer.pack_dir(root, zip_path)
+        rep = review.check_tree(root)
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    fetched = gitsource.Fetched(ref=gref, zip_path=zip_path, commit=commit, kind="build",
+                                source_tree=root, work_dir=work)
     return fetched, rep
 
 
@@ -241,6 +327,17 @@ def _mirror_image(url: str, dest_dir: Path, stem: str) -> str:
     return name
 
 
+# Rules about GNOME's packaging conventions rather than safety. A reviewer may
+# accept these for one extension, with a reason, after reading the code.
+WAIVABLE = {"legacy-imports", "gtk-in-shell", "shell-in-prefs"}
+
+
+def _blocking(rep, review_info: dict) -> list:
+    accepted = review_info.get("accepted") or {}
+    ok = {c for c, why in accepted.items() if c in WAIVABLE and str(why).strip()}
+    return [f for f in rep.errors if f.code not in ok]
+
+
 def cmd_build(a) -> int:
     base = a.base_url.rstrip("/") + "/"
     out = Path(a.out)
@@ -263,6 +360,8 @@ def cmd_build(a) -> int:
         src = e.get("source") or {}
         listing = {k: e[k] for k in ("uuid", "name", "summary", "description", "author", "license",
                                      "homepage", "categories", "source", "review") if k in e}
+        if e.get("build"):
+            listing["built_from_source"] = True
         try:
             shots_dir = out / "shots" / uuid
             listing["screenshots"] = [
@@ -273,10 +372,16 @@ def cmd_build(a) -> int:
                 listing["icon"] = f"shots/{uuid}/{_mirror_image(e['icon'], shots_dir, 'icon')}"
             releases = []
             for r in e.get("releases", []):
-                fetched, rep = fetch_at(src.get("git", ""), r.get("commit", ""), src.get("subdir", ""))
+                if e.get("build"):
+                    fetched, rep = build_at(src.get("git", ""), r.get("commit", ""), e["build"])
+                else:
+                    fetched, rep = fetch_at(src.get("git", ""), r.get("commit", ""), src.get("subdir", ""))
                 try:
-                    if not rep.passed:
+                    blocking = _blocking(rep, e.get("review") or {})
+                    if blocking:
                         raise CatalogToolError(f"{uuid} {r.get('version')}: checks failed\n{rep.to_markdown()}")
+                    if not rep.passed:
+                        print(f"{uuid} {r.get('version')}: accepted by the reviewer\n{rep.to_markdown()}")
                     insp = installer.inspect_zip(fetched.zip_path)
                     if insp.uuid != uuid:
                         raise CatalogToolError(f"{uuid}: the code at {r['commit']} is {insp.uuid}")
@@ -298,7 +403,8 @@ def cmd_build(a) -> int:
             listing["releases"] = releases
             index["extensions"].append(listing)
             print(f"built {uuid}: {len(releases)} release(s)")
-        except (CatalogToolError, gitsource.SourceError, installer.InstallError, net.NetError) as err:
+        except (CatalogToolError, gitsource.SourceError, installer.InstallError, net.NetError,
+                subprocess.CalledProcessError, subprocess.TimeoutExpired) as err:
             problems.append(f"{uuid}: {err}")
     known = {x["uuid"] for x in index["extensions"]}
     ego_by_uuid: dict[str, dict] = {}

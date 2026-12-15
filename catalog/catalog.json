@@ -38,6 +38,6 @@
       "user-theme@gnome-shell-extensions.gcampax.github.com"
     ]},
     {"id": "picks", "title": "Picked by Reviewers", "style": "grid",
-     "subtitle": "Reviewed and built by this catalog, outside extensions.gnome.org", "uuids": []}
+     "subtitle": "Reviewed and built by this catalog, outside extensions.gnome.org", "uuids": ["pop-shell@system76.com", "hanabi-extension@jeffshee.github.io"]}
   ]
 }

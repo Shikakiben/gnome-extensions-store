@@ -91,7 +91,9 @@ It holds two things:
 - curated sections for the front page (Featured, Essentials, Tiling and Windows,
   Panel and Desktop) that mix extensions.gnome.org picks with the catalog's own;
 - extensions beyond extensions.gnome.org, reviewed and built from source by this
-  repository.
+  repository. Some, like Pop Shell and Hanabi, need a build step (TypeScript or
+  meson) before they're an installable extension; their entry carries a short
+  recipe that GitHub runs in a throwaway container at the pinned commit.
 
 Once a day the publish workflow also copies extensions.gnome.org's listings
 (names, summaries, icons, screenshots and supported GNOME versions, no code), so

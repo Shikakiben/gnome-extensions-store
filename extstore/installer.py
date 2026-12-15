@@ -132,8 +132,13 @@ def _extract(zip_path: Path, insp: Inspected, dest: Path) -> None:
                 raise InstallError(f"The archive has an unsafe path: {info.filename}")
             target.parent.mkdir(parents=True, exist_ok=True)
             with zf.open(info) as src, open(target, "wb") as out:
+                head = src.read(2)
+                out.write(head)
                 shutil.copyfileobj(src, out)
-            os.chmod(target, 0o644)
+            # Scripts the extension starts as their own process (a "#!" file
+            # marked executable in the zip) stay runnable; nothing else does.
+            runnable = head == b"#!" and (info.external_attr >> 16) & 0o111
+            os.chmod(target, 0o755 if runnable else 0o644)
 
 
 def compile_schemas(ext_dir: Path) -> str | None:
@@ -248,8 +253,10 @@ def pack_dir(ext_root: Path, dest_zip: Path) -> Path:
                 # to the same bytes, and so the same checksum.
                 info = zipfile.ZipInfo(str(full.relative_to(ext_root)), date_time=(1980, 1, 1, 0, 0, 0))
                 info.compress_type = zipfile.ZIP_DEFLATED
-                info.external_attr = 0o644 << 16
-                zf.writestr(info, full.read_bytes())
+                data = full.read_bytes()
+                runnable = data[:2] == b"#!" and os.access(full, os.X_OK)
+                info.external_attr = (0o755 if runnable else 0o644) << 16
+                zf.writestr(info, data)
     return dest_zip
 
 

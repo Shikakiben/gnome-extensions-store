@@ -9,10 +9,10 @@ on:
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
+# The build job runs extensions' own build tools (in containers), so it gets
+# read access only; publishing rights live in the deploy job alone.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -22,8 +22,12 @@ jobs:
     # publishing waits until the repository is made public.
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -33,13 +37,15 @@ jobs:
         run: python tools/catalog.py ego-snapshot --out ego-snapshot.json
       - name: Build the catalog
         run: python tools/catalog.py build --out site $( [ -s ego-snapshot.json ] && echo --ego-snapshot ego-snapshot.json ) --base-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
-      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
