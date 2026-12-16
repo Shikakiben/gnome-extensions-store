@@ -33,7 +33,7 @@
       "name": "git",
       "buildsystem": "simple",
       "build-commands": [
-        "make -j$FLATPAK_BUILDER_N_JOBS prefix=/app NO_PERL=1 NO_TCLTK=1 NO_GETTEXT=1 NO_PYTHON=1 INSTALL_SYMLINKS=1 install"
+        "make -j$FLATPAK_BUILDER_N_JOBS prefix=/app NO_RUST=1 NO_PERL=1 NO_TCLTK=1 NO_GETTEXT=1 NO_PYTHON=1 INSTALL_SYMLINKS=1 install"
       ],
       "cleanup": [
         "/share/git-core/templates",
@@ -45,7 +45,7 @@
         {
           "type": "git",
           "url": "https://github.com/git/git.git",
-          "tag": "v2.47.1"
+          "tag": "v2.56.1"
         }
       ]
     },
