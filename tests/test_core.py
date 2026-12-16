@@ -100,10 +100,18 @@ class TestInstaller(Env):
         self.assertTrue((target / "extension.js").exists())
         if shutil.which("glib-compile-schemas"):
             self.assertTrue((target / "schemas" / "gschemas.compiled").exists())
-        # Reinstall replaces cleanly; staging goes to extension-updates.
+        # An update to a running extension replaces its files in place: GNOME Shell
+        # only applies extension-updates/ when the Extensions app is installed.
+        # One left there by an older version is cleared, so it can't come back later.
+        stale = paths.user_updates_dir() / res.uuid
+        stale.mkdir(parents=True)
+        (stale / "metadata.json").write_text("{}")
+        (target / "extension.js").write_text("old")
         res2 = installer.install_zip(z, shell_version="48.1", stage=True)
         self.assertTrue(res2.staged)
-        self.assertTrue((paths.user_updates_dir() / res.uuid / "metadata.json").exists())
+        self.assertEqual(res2.path, target)
+        self.assertNotEqual((target / "extension.js").read_text(), "old")
+        self.assertFalse(stale.exists())
         self.assertEqual([p.name for p in paths.user_extensions_dir().iterdir()], [res.uuid])
         installer.remove_files(res.uuid)
         self.assertFalse(target.exists())
