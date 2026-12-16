@@ -63,7 +63,7 @@ jobs:
           name: bundle-${{ matrix.arch }}
           path: bundle
       - name: Build the test system
-        run: docker build --build-arg FEDORA=${{ matrix.fedora }} -t e2e tests/e2e
+        run: docker build --build-arg FEDORA=${{ matrix.fedora }} -t e2e -f tests/e2e/Containerfile tests/e2e
       - name: Run
         run: |
           mkdir -p out && chmod 777 out
