@@ -569,18 +569,18 @@ class MainWindow(Adw.ApplicationWindow):
 
         net.run_async(work, done)
 
-    def show_link_install(self, url="", ref="", subdir="", file_path="", choose_file=False):
+    def show_link_install(self, url="", ref="", subdir="", file_path="", choose_file=False, sha256=""):
         if self.tuna:
             if url and not url.split("?")[0].endswith(".zip"):
                 self.toast("Tuna extensions install from a catalog or a .tuna-extension.zip package, "
                            "not from a git repository.", 8)
                 return
-            d = dialogs.TunaPackageDialog(self, url, file_path)
+            d = dialogs.TunaPackageDialog(self, url, file_path, sha256=sha256)
             d.present(self)
             if choose_file:
                 d._choose_file()
             return
-        d = dialogs.LinkInstallDialog(self, url, ref, subdir, file_path)
+        d = dialogs.LinkInstallDialog(self, url, ref, subdir, file_path, sha256=sha256)
         d.present(self)
         if choose_file:
             d._choose_file()
@@ -594,7 +594,7 @@ class MainWindow(Adw.ApplicationWindow):
         if act.kind == "install-git":
             self.show_link_install(act.target, act.ref, act.subdir)
         elif act.kind == "install-zip":
-            self.show_link_install(act.target)
+            self.show_link_install(act.target, sha256=act.sha256)
         elif act.kind == "install-file":
             self.show_link_install(file_path=act.target)
         elif act.kind == "show":

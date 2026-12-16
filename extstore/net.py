@@ -138,7 +138,7 @@ def download_to_file(url: str, *, sha256: str | None = None, suffix: str = "") -
         raise
     if sha256 and h.hexdigest().lower() != sha256.lower():
         os.unlink(name)
-        raise NetError("The download doesn't match the checksum its catalog published, so it wasn't installed.")
+        raise NetError("The download doesn't match the checksum it was published with, so it wasn't installed.")
     return Path(name)
 
 

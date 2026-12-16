@@ -70,6 +70,14 @@ class TestLinks(unittest.TestCase):
         link = links.make_install_link("https://github.com/a/b", "main")
         self.assertEqual(links.parse(link).ref, "main")
 
+    def test_zip_link_checksum(self):
+        from extstore import links
+        sha = "AB" * 32
+        a = links.parse(f"gnome-extensions-store://install?zip=https://e.org/x.shell-extension.zip&sha256={sha}")
+        self.assertEqual((a.kind, a.sha256), ("install-zip", sha.lower()))
+        with self.assertRaises(links.LinkError):  # not a checksum: refuse rather than install unchecked
+            links.parse("gnome-extensions-store://install?zip=https://e.org/x.zip&sha256=1234")
+
 
 class TestGitParse(unittest.TestCase):
     def test_parse(self):
@@ -253,6 +261,17 @@ class TestCatalogAndStore(Env):
         (l,) = st.catalog_listings()
         with self.assertRaises(net.NetError):
             st.install_catalog_release(l, l.releases[0], set())
+
+    def test_zip_link_checksum_is_checked(self):
+        from extstore.sources import gitsource
+        z = self.make_zip()
+        good = hashlib.sha256(z.read_bytes()).hexdigest()
+        self.assertEqual(gitsource.parse("https://e.org/x.shell-extension.zip", sha256=good).sha256, good)
+        with self.assertRaises(gitsource.SourceError):
+            gitsource.fetch(gitsource.GitRef(url=z.as_uri(), forge="zip", sha256="0" * 64))
+        f = gitsource.fetch(gitsource.GitRef(url=z.as_uri(), forge="zip", sha256=good))
+        self.assertEqual(f.kind, "zip")
+        f.cleanup()
 
     def test_git_clone_install(self):
         if not shutil.which("git"):
