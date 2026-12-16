@@ -67,3 +67,38 @@ class TunaSettingsRules(unittest.TestCase):
         self.assertEqual(c("i", choices=[("0", "Zero")]), "combo")
         self.assertEqual(c("as"), "string-list")
         self.assertIsNone(c("a{ss}"))
+||||||| 554576a
+
+
+class RecentlyUpdated(unittest.TestCase):
+    """extensions.gnome.org's own "updated" field stopped changing in 2023,
+    so the order comes from each match's newest version instead."""
+
+    @staticmethod
+    def record(uuid, pk):
+        return {"uuid": uuid, "name": uuid, "shell_version_map": {"50": {"pk": pk - 5, "version": 1},
+                                                                  "51": {"pk": pk, "version": 2}}}
+
+    def test_orders_matches_by_newest_upload(self):
+        pages = {1: [self.record("old@x", 100), self.record("new@x", 900)],
+                 2: [self.record("mid@x", 500), self.record("new@x", 900)]}
+        urls = []
+
+        def fetch(url):
+            urls.append(url)
+            page = int(url.split("page=")[1].split("&")[0])
+            return {"extensions": pages[page], "numpages": 2}
+
+        with mock.patch.object(ego.net, "fetch_json", side_effect=fetch):
+            got = ego.query_updated("clip", shell_version="51.1")
+        self.assertEqual([l.uuid for l in got], ["new@x", "mid@x", "old@x"])
+        self.assertEqual(len(urls), 2, "stops at the last page")
+        self.assertTrue(all("/extension-query/" in u and "shell_version=51" in u for u in urls))
+        # The records carry versions, so the result tiles aren't all "incompatible".
+        self.assertIsNotNone(got[0].release_for("51.1"))
+
+    def test_store_passes_the_running_shell(self):
+        store = mock.Mock(ego_enabled=True, shell_version="51.1")
+        with mock.patch.object(ego, "query_updated", return_value=[]) as q:
+            self.assertEqual(Store.search_ego(store, "clip", sort="updated"), ([], 1))
+        q.assert_called_once_with("clip", shell_version="51.1")

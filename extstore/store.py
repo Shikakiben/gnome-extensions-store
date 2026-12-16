@@ -105,7 +105,7 @@ class Store:
         if not self.ego_enabled:
             return [], 0
         if sort == "updated":
-            return ego.query_updated(text), 1
+            return ego.query_updated(text, shell_version=self.shell_version), 1
         return ego.query(text, sort=sort, page=page, shell_version=self.shell_version)
 
     def upgrade_support(self, installed, target: int) -> list[tuple[object, str]]:

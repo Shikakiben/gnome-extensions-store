@@ -145,21 +145,34 @@ def info(uuid: str, shell_version: str | None = None) -> Listing | None:
     return listing_from_json(data) if data.get("uuid") else None
 
 
-def query_updated(search: str = "", *, per_page: int = 24) -> list[Listing]:
-    """Most recently updated first. Only the v1 API can sort by this; its
-    records have no version map, which the shell doesn't need to install."""
-    params = urllib.parse.urlencode({"ordering": "-updated", "page_size": per_page,
-                                     **({} if search else {"status": 3})})
-    path = f"search/{urllib.parse.quote(search, safe='')}/" if search else ""
-    data = net.fetch_json(f"{BASE}/api/v1/extensions/{path}?{params}")
-    out = []
-    for d in data.get("results", []):
-        if not d.get("uuid"):
-            continue
-        creator = d.get("creator") or {}
-        out.append(listing_from_json({**d, "creator": creator.get("display_name") or creator.get("username", "")
-                                      if isinstance(creator, dict) else creator}))
-    return out
+# How many pages of matches "Recently Updated" orders (25 extensions a page).
+UPDATED_POOL_PAGES = 4
+
+
+def newest_upload(listing: Listing) -> int:
+    """The id of the extension's newest version on extensions.gnome.org.
+    Ids only grow, so a larger one was uploaded later."""
+    return max((r.ego_version_pk or 0 for r in listing.releases), default=0)
+
+
+def query_updated(search: str = "", *, shell_version: str | None = None,
+                  pages: int = UPDATED_POOL_PAGES, per_page: int = 24) -> list[Listing]:
+    """Matches for `search`, most recently updated first.
+
+    extensions.gnome.org can't sort by this itself: the "updated" field its
+    v1 API orders by stopped changing in 2023 (dash-to-dock's says 2023-10-09
+    though it has had a GNOME 51 release since), and nothing else records
+    uploads. So this takes the best matches, as extensions.gnome.org's own
+    search orders them, and sorts them by their newest version. Those records
+    also carry the GNOME versions each extension supports."""
+    found: dict[str, Listing] = {}
+    for page in range(1, pages + 1):
+        items, numpages = query(search, sort="relevance", page=page, shell_version=shell_version)
+        for l in items:
+            found.setdefault(l.uuid, l)
+        if page >= numpages:
+            break
+    return sorted(found.values(), key=newest_upload, reverse=True)[:per_page]
 
 
 @dataclass
