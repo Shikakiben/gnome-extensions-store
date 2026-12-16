@@ -35,7 +35,9 @@ def user_extensions_dir() -> Path:
 
 
 def user_updates_dir() -> Path:
-    """GNOME Shell moves anything staged here into place at next login."""
+    """Where GNOME Shell's own updater stages updates. The shell moves them
+    into place at login only when the Extensions app or Extension Manager is
+    installed, so the store doesn't stage here; it only clears this folder."""
     return host_data_home() / "gnome-shell" / "extension-updates"
 
 

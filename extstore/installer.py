@@ -6,9 +6,16 @@ InstallRemoteExtension, which downloads from extensions.gnome.org). So
 for every other source we do what `gnome-extensions install` does: unpack
 the zip into ~/.local/share/gnome-shell/extensions/<uuid>. The running
 shell only scans that folder at startup, so a brand-new extension starts
-after the next login. Updates to an extension that is already running
-are staged in extension-updates/<uuid>, which GNOME Shell swaps in at
-startup, the same place its own updater uses.
+after the next login.
+
+An update to an extension that is already running replaces its files in
+place too, as `gnome-extensions install --force` does: the shell keeps the
+code it loaded and runs the new version from the next login. GNOME Shell's
+own updater stages updates in extension-updates/<uuid> instead, but the
+shell only moves them into place when the Extensions app or Extension
+Manager is installed (ExtensionManager.updatesSupported). Without either,
+which is how GNOME OS and Fedora Silverblue ship, an update staged there
+never applies.
 """
 
 from __future__ import annotations
@@ -168,7 +175,7 @@ def compile_schemas(ext_dir: Path) -> str | None:
 class InstallResult:
     uuid: str
     path: Path
-    staged: bool  # True when waiting in extension-updates for next login
+    staged: bool  # True when the shell is running the old version until the next login
     warnings: list[str] = field(default_factory=list)
     metadata: dict = field(default_factory=dict)
 
@@ -189,7 +196,7 @@ def install_zip(zip_path: str | Path, *, shell_version: str | None = None,
             raise InstallError(msg)
         warnings.append(msg)
 
-    base = paths.user_updates_dir() if stage else paths.user_extensions_dir()
+    base = paths.user_extensions_dir()
     base.mkdir(parents=True, exist_ok=True)
     target = base / uuid
     tmp = Path(tempfile.mkdtemp(prefix=f".extstore-{uuid}-", dir=base))
@@ -206,6 +213,9 @@ def install_zip(zip_path: str | Path, *, shell_version: str | None = None,
         tmp.rename(target)
         if backup:
             shutil.rmtree(backup, ignore_errors=True)
+        # An older update waiting there would replace this one at a later login,
+        # should the shell start applying them (see the module docstring).
+        _remove_staged(uuid)
     except Exception:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
@@ -262,6 +272,15 @@ def pack_dir(ext_root: Path, dest_zip: Path) -> Path:
                 info.external_attr = (0o755 if runnable else 0o644) << 16
                 zf.writestr(info, data)
     return dest_zip
+
+
+def _remove_staged(uuid: str) -> None:
+    base = paths.user_updates_dir()
+    staged = base / uuid
+    if staged.is_symlink():
+        staged.unlink()
+    elif staged.is_dir() and staged.resolve().parent == base.resolve():
+        shutil.rmtree(staged, ignore_errors=True)
 
 
 def remove_files(uuid: str) -> None:

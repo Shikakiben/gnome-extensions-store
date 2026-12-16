@@ -140,8 +140,11 @@ installer, so they start at once. Everything else is unpacked into
 `~/.local/share/gnome-shell/extensions/<uuid>` after checking the zip (no path
 tricks, no symlinks, size limits, valid `metadata.json`, matching GNOME version).
 GNOME Shell on Wayland only loads new extension code at login, so the app says
-when a log-out is needed, and stages updates to running extensions the same way
-GNOME Shell's own updater does.
+when a log-out is needed. Updates to a running extension replace its files the
+way `gnome-extensions install --force` does, and the new version runs from the
+next login. (GNOME Shell's own updater stages updates in `extension-updates`,
+but the shell only applies those when the Extensions app or Extension Manager is
+installed.)
 
 **Links.** The app handles `gnome-extensions-store:` links and
 `*.shell-extension.zip` files, so a README can carry an install button:
