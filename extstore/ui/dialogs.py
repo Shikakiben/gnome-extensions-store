@@ -8,7 +8,7 @@ import urllib.parse
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
-from .. import installer, links, net, review, tuna
+from .. import installer, links, net, porting, review, tuna
 from ..model import CATEGORIES, shell_matches
 from ..sources import gitsource
 from .widgets import loading_page
@@ -737,6 +737,65 @@ class UpgradeDialog(Adw.PreferencesDialog):
             tag = Gtk.Label(label=label)
             tag.add_css_class(css)
             row.add_suffix(tag)
+            if state != "yes" and inst.path:
+                b = Gtk.Button(label="Port…", valign=Gtk.Align.CENTER,
+                               tooltip_text=f"Have a coding agent make it work on GNOME {target}")
+                b.connect("clicked", lambda _b, i=inst: PortDialog(self.win, i, target).present(self))
+                row.add_suffix(b)
             g.add(row)
         self.results = g
         self.page.add(g)
+
+
+class PortDialog(Adw.PreferencesDialog):
+    """Hand an extension to the user's coding agent to port and test."""
+
+    def __init__(self, window, inst, target: int):
+        super().__init__(title=f"Port to GNOME {target}", content_width=560, content_height=560)
+        self.win = window
+        self.folder = None
+        page = Adw.PreferencesPage()
+        self.add(page)
+        g = Adw.PreferencesGroup(
+            title=GLib.markup_escape_text(inst.name),
+            description="This copies the extension into a folder with instructions and a test that runs it "
+                        f"in GNOME {target} inside a container (needs Podman or Docker). Your agent runs on "
+                        "your computer with your permissions, and reads code somebody else wrote: check what "
+                        "it does.")
+        page.add(g)
+        self.agent = Adw.ComboRow(title="Agent")
+        self.agent.set_model(Gtk.StringList.new([name for name, _ in porting.AGENTS]))
+        self.agent.connect("notify::selected", lambda *_: self._update())
+        g.add(self.agent)
+        self.command = Adw.ActionRow(title="", subtitle_selectable=True)
+        self.command.add_css_class("property")
+        copy = Gtk.Button(icon_name="edit-copy-symbolic", tooltip_text="Copy", valign=Gtk.Align.CENTER)
+        copy.add_css_class("flat")
+        copy.connect("clicked", lambda *_: (self.get_clipboard().set(self._text()), self.win.toast("Copied")))
+        self.command.add_suffix(copy)
+        g.add(self.command)
+        folder = Adw.ActionRow(title="Porting folder", activatable=True)
+        folder.add_suffix(Gtk.Image(icon_name="folder-open-symbolic"))
+        folder.connect("activated", lambda *_: self._open())
+        g.add(folder)
+        try:
+            self.folder = porting.prepare(inst.uuid, inst.name, inst.path, target)
+            folder.set_subtitle(GLib.markup_escape_text(str(self.folder)))
+            self._update()
+        except (OSError, ValueError) as e:
+            self.command.set_title("Couldn't set up the folder")
+            self.command.set_subtitle(GLib.markup_escape_text(str(e)))
+
+    def _text(self) -> str:
+        return porting.command(porting.AGENTS[self.agent.get_selected()][1], self.folder)
+
+    def _update(self):
+        if self.folder is None:
+            return
+        desktop_app = porting.AGENTS[self.agent.get_selected()][1] is None
+        self.command.set_title("Open the folder there, then paste" if desktop_app else "Run in a terminal")
+        self.command.set_subtitle(GLib.markup_escape_text(self._text()))
+
+    def _open(self):
+        if self.folder is not None:
+            Gtk.FileLauncher(file=Gio.File.new_for_path(str(self.folder))).launch(self.win, None, None)

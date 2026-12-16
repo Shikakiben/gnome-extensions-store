@@ -128,6 +128,12 @@ def verify(win):
     dialog.present(win)
     wait("the upgrade check reports the extension as not ready",
          lambda: dialog.summary.get_title() == f"0 of 1 ready for GNOME {target}", 60)
+    port = dialogs.PortDialog(win, win.shell.get(UUID), target)
+    port.present(win)
+    wait("Port sets up a folder for an agent", lambda: port.folder and (port.folder / "TASK.md").exists())
+    pump(1)
+    screenshot(win, "port.png")
+    port.force_close()
     dialog.force_close()
     win.shell.uninstall(UUID)
     wait("removing it takes it out of the app",

@@ -201,3 +201,13 @@ a pull request with the new images.
 ## License
 
 GPL-3.0-or-later. Catalog entries keep their own licenses.
+
+## Porting an extension to a new GNOME
+
+**Menu → Check GNOME Upgrade…** shows which installed extensions support a newer
+GNOME. For one that doesn't, **Port…** creates `~/ExtensionPorts/<id>-gnome<version>/`
+with a copy of the extension, a task file and `test.sh`, which runs it in that
+GNOME Shell inside an unprivileged, offline container (Podman or Docker). Run the
+command it shows with your coding agent (Claude Code, Codex, Copilot CLI,
+Antigravity, OMP, Pi), or open the folder in Claude Desktop or Antigravity and
+paste the prompt. The store never runs the agent itself.

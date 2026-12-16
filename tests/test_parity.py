@@ -28,3 +28,22 @@ class Upgrade(unittest.TestCase):
             got = Store.upgrade_support(store, [inst("new", ["50"]), inst("old", ["49"]),
                                                 inst("local", ["50"]), inst("mine", ["51.0"])], 51)
         self.assertEqual([s for _, s in got], ["yes", "no", "unknown", "yes"])
+
+
+class Porting(unittest.TestCase):
+    def test_folder_is_set_up_once_and_never_overwritten(self):
+        import os, tempfile
+        from pathlib import Path
+        from extstore import porting
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"EXTSTORE_PORTS_DIR": tmp}):
+            f = porting.prepare("hello@extstore.example", "Hello\nPanel", "tests/fixtures/hello-extension", 51)
+            self.assertIn("Hello Panel to GNOME 51", (f / "TASK.md").read_text())
+            self.assertIn("FEDORA=45", (f / "test.sh").read_text())
+            self.assertTrue(os.access(f / "test.sh", os.X_OK))
+            (f / "extension" / "extension.js").write_text("agent's work")
+            porting.prepare("hello@extstore.example", "Hello", "tests/fixtures/hello-extension", 51)
+            self.assertEqual((f / "extension" / "extension.js").read_text(), "agent's work")
+            self.assertIn("claude 'Read TASK.md", porting.command(["claude"], Path("/a b")))
+            with self.assertRaises(ValueError):
+                porting.prepare("../x", "x", tmp, 51)
