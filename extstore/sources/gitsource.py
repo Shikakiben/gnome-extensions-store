@@ -37,6 +37,7 @@ class GitRef:
     repo: str = ""
     ref: str = ""  # branch, tag or commit; "" means latest release or default branch
     subdir: str = ""
+    sha256: str = ""  # for a zip link: the checksum the download must match
 
     @property
     def clone_url(self) -> str:
@@ -89,7 +90,7 @@ KNOWN_GITLAB = {"gitlab.com", "gitlab.gnome.org", "gitlab.freedesktop.org", "sal
 KNOWN_GITEA = {"codeberg.org", "gitea.com", "git.disroot.org", "git.gay"}
 
 
-def parse(url: str, ref: str = "", subdir: str = "") -> GitRef:
+def parse(url: str, ref: str = "", subdir: str = "", sha256: str = "") -> GitRef:
     url = url.strip()
     if not url:
         raise SourceError("Enter a link to a git repository or a zip file.")
@@ -110,7 +111,7 @@ def parse(url: str, ref: str = "", subdir: str = "") -> GitRef:
     parts = [x for x in p.path.split("/") if x]
 
     if p.path.endswith(".zip"):
-        return GitRef(url=url, forge="zip", host=host)
+        return GitRef(url=url, forge="zip", host=host, sha256=sha256)
 
     def strip_git(name: str) -> str:
         return name[:-4] if name.endswith(".git") else name
@@ -229,8 +230,8 @@ def _archive(gref: GitRef, url: str, commit: str) -> Fetched:
     return _tree_to_fetched(gref, tree, work, commit, "archive")
 
 
-def _release_zip(gref: GitRef, tag: str, name: str, url: str, commit: str) -> Fetched:
-    path = net.download_to_file(url, suffix=".zip")
+def _release_zip(gref: GitRef, tag: str, name: str, url: str, commit: str, sha256: str = "") -> Fetched:
+    path = net.download_to_file(url, sha256=sha256 or None, suffix=".zip")
     f = Fetched(ref=gref, zip_path=path, commit=commit, kind="release", release_tag=tag, asset_name=name)
     # Unpack a copy for the code checks.
     import zipfile
@@ -355,7 +356,7 @@ def fetch_clone(gref: GitRef) -> Fetched:
 
 
 def fetch_zip(gref: GitRef) -> Fetched:
-    out = _release_zip(gref, "", Path(urllib.parse.urlparse(gref.url).path).name, gref.url, "")
+    out = _release_zip(gref, "", Path(urllib.parse.urlparse(gref.url).path).name, gref.url, "", gref.sha256)
     out.kind = "zip"
     return out
 

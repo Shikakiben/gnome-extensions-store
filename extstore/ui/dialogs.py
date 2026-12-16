@@ -41,11 +41,15 @@ class LinkInstallDialog(Adw.Dialog):
     """Paste a GitHub, GitLab, Codeberg, SourceHut, git or zip link, see
     exactly what would be installed and what the checks found, then install."""
 
-    def __init__(self, window, url: str = "", ref: str = "", subdir: str = "", file_path: str = ""):
+    def __init__(self, window, url: str = "", ref: str = "", subdir: str = "", file_path: str = "",
+                 sha256: str = ""):
         super().__init__(title="Install from a Link", content_width=560, content_height=640)
         self.win = window
         self.fetched: gitsource.Fetched | None = None
         self.file_path = None
+        # A checksum from an install link holds for that link only, not for
+        # whatever is typed into the field afterwards.
+        self.link_sha256 = (url.strip(), sha256) if sha256 else None
         self.view = Adw.ToolbarView()
         self.view.add_top_bar(Adw.HeaderBar())
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
@@ -129,10 +133,16 @@ class LinkInstallDialog(Adw.Dialog):
 
         net.run_async(work, done)
 
+    def _sha256_for(self, url: str) -> str:
+        if self.link_sha256 and self.link_sha256[0] == url.strip():
+            return self.link_sha256[1]
+        return ""
+
     def lookup(self):
+        url = self.url_row.get_text()
         try:
-            g = gitsource.parse(self.url_row.get_text(), self.ref_row.get_text().strip(),
-                                self.sub_row.get_text().strip().strip("/"))
+            g = gitsource.parse(url, self.ref_row.get_text().strip(),
+                                self.sub_row.get_text().strip().strip("/"), sha256=self._sha256_for(url))
         except gitsource.SourceError as e:
             self.win.toast(str(e))
             return
@@ -178,6 +188,9 @@ class LinkInstallDialog(Adw.Dialog):
                 facts.add(Adw.ActionRow(title="Release", subtitle=f"{fetched.release_tag} ({fetched.asset_name})"))
             if fetched.commit:
                 facts.add(Adw.ActionRow(title="Commit", subtitle=fetched.commit, subtitle_selectable=True))
+            if fetched.ref.sha256:
+                facts.add(Adw.ActionRow(title="SHA-256, matches the link", subtitle=fetched.ref.sha256,
+                                        subtitle_selectable=True))
         facts.add(Adw.ActionRow(title="Works with GNOME", subtitle=", ".join(meta["shell-version"])))
         facts.add(Adw.ActionRow(title="Files", subtitle=f"{len(insp.files)} files, "
                                 f"{max(1, insp.unpacked_size // 1024)} KB"))
@@ -246,11 +259,12 @@ class TunaPackageDialog(Adw.Dialog):
     """Install a Tuna Desktop extension from a .tuna-extension.zip link or file:
     shows what's in it, what enabling it grants and that nobody reviewed it."""
 
-    def __init__(self, window, url: str = "", file_path: str = ""):
+    def __init__(self, window, url: str = "", file_path: str = "", sha256: str = ""):
         super().__init__(title="Install a Tuna Extension", content_width=560, content_height=640)
         self.win = window
         self.zip_path = None
         self.sha = ""
+        self.link_sha256 = (url.strip(), sha256) if sha256 else None  # holds for that link only
         view = Adw.ToolbarView()
         view.add_top_bar(Adw.HeaderBar())
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
@@ -321,8 +335,10 @@ class TunaPackageDialog(Adw.Dialog):
         if urllib.parse.urlparse(url).scheme != "https":
             self.win.toast("Package links must start with https://")
             return
+        expect = self.link_sha256[1] if self.link_sha256 and self.link_sha256[0] == url else None
         self.stack.set_visible_child_name("loading")
-        net.run_async(net.download_to_file, lambda p, err: self._show(p, err, url), url, suffix=".zip")
+        net.run_async(net.download_to_file, lambda p, err: self._show(p, err, url), url,
+                      sha256=expect, suffix=".zip")
 
     def _show(self, path, err, source):
         self._cleanup()
