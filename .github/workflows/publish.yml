@@ -37,6 +37,8 @@ jobs:
         run: python tools/catalog.py ego-snapshot --out ego-snapshot.json
       - name: Read Tuna Desktop's first-party extensions
         continue-on-error: true
+        env:
+          EXTSTORE_GITHUB_TOKEN: ${{ github.token }}
         run: python tools/catalog.py tuna-snapshot --out tuna-snapshot.json
       - name: Build the catalog
         run: python tools/catalog.py build --out site $( [ -s ego-snapshot.json ] && echo --ego-snapshot ego-snapshot.json ) $( [ -s tuna-snapshot.json ] && echo --tuna-snapshot tuna-snapshot.json ) --base-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
