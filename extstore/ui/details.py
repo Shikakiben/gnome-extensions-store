@@ -4,11 +4,14 @@ buttons that install, turn on, configure, update or remove it."""
 
 from __future__ import annotations
 
+import urllib.parse
+
 from gi.repository import Adw, Gtk, Pango
 
-from .. import desktop, installer, links
+from .. import desktop, installer, links, net
 from .. import tuna as tunamod
 from ..model import Listing, Trust, shell_matches
+from ..sources import ego
 from .widgets import RemoteIcon, ScreenshotCarousel, TrustBadge
 
 
@@ -17,6 +20,9 @@ class DetailsPage(Adw.NavigationPage):
         super().__init__(title=listing.name, tag=f"details:{listing.uuid}")
         self.win = window
         self.listing = listing
+        self._reviews = None  # (Reviews, error) once loaded
+        self._reviews_box = None
+        self._load_reviews()
         view = Adw.ToolbarView()
         header = Adw.HeaderBar()
         share = Gtk.MenuButton(icon_name="send-to-symbolic", tooltip_text="Share")
@@ -131,7 +137,63 @@ class DetailsPage(Adw.NavigationPage):
         facts.add(self._row("Extension id", l.uuid, copy=l.uuid))
         box.append(facts)
 
+        self._reviews_box = None
+        if self._has_reviews():
+            self._reviews_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self._fill_reviews()
+            box.append(self._reviews_box)
+
         self.scroller.set_child(clamp)
+
+    def _has_reviews(self) -> bool:
+        return self.listing.source_kind == "ego" and self.win.store.ego_enabled
+
+    def _load_reviews(self):
+        if not self._has_reviews():
+            return
+
+        def done(res, err):
+            self._reviews = (res, err)
+            if self._reviews_box is not None:
+                self._fill_reviews()
+
+        net.run_async(ego.reviews, done, self.listing.uuid)
+
+    def _fill_reviews(self):
+        while child := self._reviews_box.get_first_child():
+            self._reviews_box.remove(child)
+        g = Adw.PreferencesGroup(title="Ratings and Reviews", description="From extensions.gnome.org")
+        self._reviews_box.append(g)
+        if self._reviews is None:
+            g.add(Adw.ActionRow(title="Loading…"))
+            return
+        res, err = self._reviews
+        if err or res is None:
+            g.add(Adw.ActionRow(title="Couldn't load reviews"))
+            return
+        if res.count:
+            g.add(Adw.ActionRow(title=f"{res.average:.1f} out of 5",
+                                subtitle=f"{res.count} rating{'s' if res.count != 1 else ''}"))
+        if not res.comments:
+            g.add(Adw.ActionRow(title="No comments yet"))
+        for c in res.comments:
+            item = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=10,
+                           margin_bottom=10, margin_start=12, margin_end=12)
+            bits = [c.author + (" (developer)" if c.by_creator else ""), c.date]
+            if c.stars:
+                bits.append("★" * c.stars + "☆" * (5 - c.stars))
+            head = Gtk.Label(label=" · ".join(b for b in bits if b), xalign=0, wrap=True)
+            head.add_css_class("dim-label")
+            item.append(head)
+            body = Gtk.Label(label=c.text, xalign=0, wrap=True, selectable=True)
+            body.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            item.append(body)
+            g.add(Adw.PreferencesRow(child=item, activatable=False))
+        more = Gtk.Button(label="Read All on extensions.gnome.org", halign=Gtk.Align.START, margin_top=12)
+        more.connect("clicked", lambda *_: Gtk.UriLauncher(
+            uri=f"{ego.BASE}/extension/{urllib.parse.quote(self.listing.uuid, safe='@')}/"
+        ).launch(self.win, None, None, None))
+        g.add(more)
 
     def _row(self, title, value, link=None, copy=None):
         row = Adw.ActionRow(title=title, subtitle=value, subtitle_selectable=True)

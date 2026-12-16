@@ -104,7 +104,26 @@ class Store:
     def search_ego(self, text: str, page: int = 1, sort: str = "popularity"):
         if not self.ego_enabled:
             return [], 0
+        if sort == "updated":
+            return ego.query_updated(text), 1
         return ego.query(text, sort=sort, page=page, shell_version=self.shell_version)
+
+    def upgrade_support(self, installed, target: int) -> list[tuple[object, str]]:
+        """For each extension, whether it has a release for GNOME `target`:
+        "yes", "no", or "unknown" when nothing lists it (worker thread)."""
+        known = {l.uuid: l for l in self.catalog_listings()}
+        out = []
+        for inst in installed:
+            listing = ego.info(inst.uuid) if self.ego_enabled else None
+            listing = listing or known.get(inst.uuid)
+            shells = list(inst.shell_versions)
+            if listing and listing.releases:
+                shells += listing.supported_shells()
+            if any(str(v).split(".")[0] == str(target) for v in shells):
+                out.append((inst, "yes"))
+            else:
+                out.append((inst, "no" if listing and listing.releases else "unknown"))
+        return out
 
     def is_compatible(self, listing: Listing) -> bool:
         return self.shell_version is None or listing.release_for(self.shell_version) is not None

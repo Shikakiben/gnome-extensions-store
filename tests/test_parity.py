@@ -1,0 +1,30 @@
+import unittest
+from unittest import mock
+
+from extstore.shellbridge import Installed
+from extstore.sources import ego
+from extstore.store import Store
+
+
+class Comments(unittest.TestCase):
+    def test_markup_becomes_plain_text(self):
+        got = ego.parse_comments([{"comment": "<p>Hi<br>there &amp; <a href='x'>you</a></p>", "rating": 9,
+                                   "author": {"username": "a"}, "date": {"standard": "today"},
+                                   "is_extension_creator": True}, {"comment": "<p> </p>"}])
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0].text, "Hi\nthere & you")
+        self.assertEqual((got[0].stars, got[0].by_creator), (5, True))
+
+
+class Upgrade(unittest.TestCase):
+    def test_yes_no_unknown(self):
+        def inst(uuid, shells):
+            return Installed(uuid=uuid, name=uuid, shell_versions=shells)
+
+        listed = mock.Mock(releases=[1], supported_shells=lambda: ["50", "51"])
+        old = mock.Mock(releases=[1], supported_shells=lambda: ["49"])
+        store = mock.Mock(ego_enabled=True, catalog_listings=lambda: [])
+        with mock.patch.object(ego, "info", side_effect=lambda u: {"new": listed, "old": old}.get(u)):
+            got = Store.upgrade_support(store, [inst("new", ["50"]), inst("old", ["49"]),
+                                                inst("local", ["50"]), inst("mine", ["51.0"])], 51)
+        self.assertEqual([s for _, s in got], ["yes", "no", "unknown", "yes"])

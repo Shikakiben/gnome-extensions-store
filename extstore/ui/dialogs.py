@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import urllib.parse
 
-from gi.repository import Adw, Gio, Gtk, Pango
+from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 from .. import installer, links, net, review, tuna
 from ..model import CATEGORIES, shell_matches
@@ -676,3 +676,67 @@ def confirm_add_catalog(window, url: str):
 
 
 __all__ = ["LinkInstallDialog", "SubmitDialog", "SourcesDialog", "confirm_add_catalog", "links"]
+
+
+class UpgradeDialog(Adw.PreferencesDialog):
+    """Which installed extensions have a release for a newer GNOME."""
+
+    def __init__(self, window):
+        super().__init__(title="Check GNOME Upgrade", content_width=560, content_height=620)
+        self.win = window
+        self.run_id = 0
+        current = (window.store.shell_version or "0").split(".")[0]
+        self.current = int(current) if current.isdigit() else 0
+        page = Adw.PreferencesPage()
+        self.add(page)
+        top = Adw.PreferencesGroup(description="See which of your extensions are ready before you upgrade.")
+        newest = self.current or 50
+        self.target = Adw.SpinRow.new_with_range(newest, newest + 5, 1)
+        self.target.set_title("GNOME version")
+        self.target.set_value(newest + 1)
+        self.target.connect("notify::value", lambda *_: self.check())
+        top.add(self.target)
+        self.summary = Adw.ActionRow(title="Checking…")
+        top.add(self.summary)
+        page.add(top)
+        self.page = page
+        self.results = None
+        self.check()
+
+    def check(self):
+        self.run_id += 1
+        run, target = self.run_id, int(self.target.get_value())
+        mine = [i for i in self.win.installed.values() if not i.is_system]
+        self.summary.set_title("Checking…")
+        self.summary.set_subtitle("")
+
+        def done(res, err):
+            if run == self.run_id:
+                self._show(target, res, err)
+
+        net.run_async(self.win.store.upgrade_support, done, mine, target)
+
+    def _show(self, target, results, err):
+        if self.results is not None:
+            self.page.remove(self.results)
+            self.results = None
+        if err:
+            self.summary.set_title("Couldn't check")
+            self.summary.set_subtitle(GLib.markup_escape_text(str(err)))
+            return
+        if not results:
+            self.summary.set_title("You haven't installed any extensions")
+            return
+        ready = sum(1 for _, s in results if s == "yes")
+        self.summary.set_title(f"{ready} of {len(results)} ready for GNOME {target}")
+        g = Adw.PreferencesGroup(title="Your Extensions")
+        words = {"yes": ("Ready", "success"), "no": ("Not yet", "warning"), "unknown": ("Unknown", "dim-label")}
+        for inst, state in sorted(results, key=lambda r: (r[1] == "yes", r[0].name.lower())):
+            row = Adw.ActionRow(title=GLib.markup_escape_text(inst.name))
+            label, css = words[state]
+            tag = Gtk.Label(label=label)
+            tag.add_css_class(css)
+            row.add_suffix(tag)
+            g.add(row)
+        self.results = g
+        self.page.add(g)
