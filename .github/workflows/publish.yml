@@ -25,12 +25,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Copy the extensions.gnome.org listings
         # A failed copy shouldn't stop the catalog's own extensions from publishing.
         continue-on-error: true
@@ -42,7 +42,7 @@ jobs:
         run: python tools/catalog.py tuna-snapshot --out tuna-snapshot.json
       - name: Build the catalog
         run: python tools/catalog.py build --out site $( [ -s ego-snapshot.json ] && echo --ego-snapshot ego-snapshot.json ) $( [ -s tuna-snapshot.json ] && echo --tuna-snapshot tuna-snapshot.json ) --base-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
   deploy:
@@ -56,4 +56,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

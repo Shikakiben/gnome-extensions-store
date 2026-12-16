@@ -24,12 +24,12 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - run: python -m unittest discover -s tests -v
       - run: python -m extstore.review tests/fixtures/hello-extension
   version:
@@ -38,7 +38,7 @@ jobs:
     outputs:
       tag: ${{ steps.next.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -64,7 +64,7 @@ jobs:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # Some runner hosts' overlayfs cannot rename image-layer directories, which
@@ -92,7 +92,7 @@ jobs:
           # The built commit is on app/<id>/<arch>/master in ./repo.
           ostree --repo=repo checkout -U "app/${APP_ID}/${{ matrix.arch }}/master" tree
           tar -C tree/files -czf "gnome-extensions-store-${{ matrix.arch }}.tar.gz" .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: build-${{ matrix.arch }}
           path: |
@@ -106,7 +106,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: build-*
           merge-multiple: true

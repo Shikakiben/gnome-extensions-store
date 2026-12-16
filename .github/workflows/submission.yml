@@ -22,10 +22,10 @@ jobs:
       ISSUE_BODY: ${{ github.event.issue.body }}
       ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Check the submitted code
         run: |
           printf '%s' "$ISSUE_BODY" > "$RUNNER_TEMP/body.md"

@@ -21,7 +21,7 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install the app's runtime and a virtual display
@@ -33,7 +33,7 @@ jobs:
         run: |
           /usr/bin/python3 tools/screenshots.py
           /usr/bin/python3 tools/screenshots.py --desktop tuna
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: screenshots
           path: docs/screenshots
