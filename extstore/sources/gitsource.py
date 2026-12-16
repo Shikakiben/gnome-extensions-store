@@ -383,6 +383,28 @@ def fetch(gref: GitRef) -> Fetched:
         raise SourceError(str(e)) from e
 
 
+def latest_release(gref: GitRef) -> str:
+    """Tag of the newest release that carries an extension zip, the one
+    fetch() installs when no ref is given; "" when there is none or the
+    forge has no releases API (update checks, worker thread)."""
+    if gref.forge == "github":
+        rel = _gh_api(f"/repos/{gref.owner}/{gref.repo}/releases/latest")
+        assets, name_key, url_key = rel.get("assets", []), "name", "browser_download_url"
+    elif gref.forge == "gitlab":
+        pid = urllib.parse.quote(f"{gref.owner}/{gref.repo}", safe="")
+        rels = net.fetch_json(f"https://{gref.host}/api/v4/projects/{pid}/releases")
+        rel = rels[0] if isinstance(rels, list) and rels else {}
+        assets, name_key, url_key = (rel.get("assets") or {}).get("links", []), "name", "url"
+    elif gref.forge == "gitea":
+        rel = net.fetch_json(f"https://{gref.host}/api/v1/repos/{gref.owner}/{gref.repo}/releases/latest")
+        assets, name_key, url_key = rel.get("assets", []), "name", "browser_download_url"
+    else:
+        return ""
+    if not isinstance(rel, dict) or not _pick_asset(assets, name_key, url_key, gref.repo):
+        return ""
+    return str(rel.get("tag_name", ""))
+
+
 def latest_commit(gref: GitRef) -> str:
     """Newest commit on the tracked branch, for update checks."""
     if gref.forge == "github":

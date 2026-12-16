@@ -210,7 +210,12 @@ class Store:
                 try:
                     g = gitsource.parse(o["git"], o.get("ref", ""), o.get("subdir", ""))
                     if o.get("kind") == "release" or (not o.get("ref") and o.get("release")):
-                        # Followed releases: re-resolve to see whether there's a newer one.
+                        # Installed from a release's zip. A link to one tag stays on it; otherwise
+                        # it follows the newest release, which is what fetch() installs.
+                        tag = "" if o.get("ref") else gitsource.latest_release(g)
+                        if tag and tag != o.get("release"):
+                            out.append(UpdateInfo(uuid, name, o.get("release") or o.get("version", ""),
+                                                  tag, "git", gref=g))
                         continue
                     head = gitsource.latest_commit(g)
                 except (gitsource.SourceError, net.NetError, OSError):
