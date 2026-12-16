@@ -19,6 +19,11 @@ jobs:
           python-version: "3.15"
       - name: Install validators
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends desktop-file-utils appstream libglib2.0-bin
+      # Source builds pull from Docker Hub, which rate-limits shared runner addresses.
+      - name: Use a Docker Hub mirror
+        run: |
+          echo '{"registry-mirrors": ["https://mirror.gcr.io"]}' | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker
       - name: Unit tests
         run: python -m unittest discover -s tests -v
       - name: Check the example extension
