@@ -7,13 +7,20 @@ InstallRemoteExtension, so EGO's review and download path is unchanged.
 
 from __future__ import annotations
 
+import html.parser
+import re
 import urllib.parse
+from dataclasses import dataclass
 
 from .. import net
 from ..model import Listing, Release, Screenshot, Trust
 
 BASE = "https://extensions.gnome.org"
 DEFAULT_ICON = "/static/images/plugin.png"
+
+# Sort choices for search results, as Extension Manager offers them.
+SORTS = [("popularity", "Popularity"), ("downloads", "Downloads"), ("updated", "Recently Updated"),
+         ("created", "Newest"), ("relevance", "Relevance")]
 
 
 def _abs(url: str | None) -> str:
@@ -136,3 +143,79 @@ def info(uuid: str, shell_version: str | None = None) -> Listing | None:
     except net.NetError:
         return None
     return listing_from_json(data) if data.get("uuid") else None
+
+
+def query_updated(search: str = "", *, per_page: int = 24) -> list[Listing]:
+    """Most recently updated first. Only the v1 API can sort by this; its
+    records have no version map, which the shell doesn't need to install."""
+    params = urllib.parse.urlencode({"ordering": "-updated", "page_size": per_page,
+                                     **({} if search else {"status": 3})})
+    path = f"search/{urllib.parse.quote(search, safe='')}/" if search else ""
+    data = net.fetch_json(f"{BASE}/api/v1/extensions/{path}?{params}")
+    out = []
+    for d in data.get("results", []):
+        if not d.get("uuid"):
+            continue
+        creator = d.get("creator") or {}
+        out.append(listing_from_json({**d, "creator": creator.get("display_name") or creator.get("username", "")
+                                      if isinstance(creator, dict) else creator}))
+    return out
+
+
+@dataclass
+class Comment:
+    author: str
+    text: str
+    date: str
+    stars: int  # 0 when the comment carries no rating
+    by_creator: bool
+
+
+@dataclass
+class Reviews:
+    average: float
+    count: int
+    comments: list[Comment]
+
+
+class _Text(html.parser.HTMLParser):
+    """Comment markup to plain text: nothing from the site is used as markup."""
+
+    def __init__(self):
+        super().__init__()
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("br", "p", "li", "pre"):
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+
+def plain_text(markup: str) -> str:
+    p = _Text()
+    p.feed(markup or "")
+    p.close()
+    return re.sub(r"\n{3,}", "\n\n", "".join(p.parts)).strip()
+
+
+def parse_comments(data: list) -> list[Comment]:
+    out = []
+    for c in data if isinstance(data, list) else []:
+        text = plain_text(c.get("comment", ""))
+        if not text:
+            continue
+        rating = c.get("rating")
+        out.append(Comment(author=str((c.get("author") or {}).get("username", "")), text=text,
+                           date=str((c.get("date") or {}).get("standard", "")),
+                           stars=max(0, min(5, int(rating or 0))),
+                           by_creator=bool(c.get("is_extension_creator"))))
+    return out
+
+
+def reviews(uuid: str, *, show_all: bool = False) -> Reviews:
+    d = net.fetch_json(f"{BASE}/api/v1/extensions/{urllib.parse.quote(uuid, safe='@')}/")
+    params = urllib.parse.urlencode({"pk": int(d["id"]), "all": "true" if show_all else "false"})
+    comments = parse_comments(net.fetch_json(f"{BASE}/comments/all/?{params}"))
+    return Reviews(average=float(d.get("rating") or 0), count=int(d.get("rated") or 0), comments=comments)

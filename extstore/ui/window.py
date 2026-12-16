@@ -28,6 +28,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.installed: dict = {}
         self.updates: list[UpdateInfo] = []
         self._search_id = 0
+        self.search_sort = "popularity"
         self._refresh_pending = False
 
         self.toasts = Adw.ToastOverlay()
@@ -51,6 +52,8 @@ class MainWindow(Adw.ApplicationWindow):
         sec = Gio.Menu()
         if self.store.platform == desktop.GNOME:  # Tuna extensions aren't submitted through the form yet
             sec.append("Submit an Extension…", "win.submit")
+        if self.store.platform == desktop.GNOME:
+            sec.append("Check GNOME Upgrade…", "win.upgrade-check")
         sec.append("Sources…", "win.sources")
         sec.append("Refresh", "win.refresh")
         menu.append_section(None, sec)
@@ -116,6 +119,7 @@ class MainWindow(Adw.ApplicationWindow):
                          ("install-file", lambda *_: self.show_link_install(choose_file=True)),
                          ("submit", lambda *_: dialogs.SubmitDialog(self).present(self)),
                          ("sources", lambda *_: dialogs.SourcesDialog(self).present(self)),
+                         ("upgrade-check", lambda *_: dialogs.UpgradeDialog(self).present(self)),
                          ("refresh", lambda *_: self.reload(force=True)),
                          ("search", lambda *_: self.search_btn.set_active(True))):
             a = Gio.SimpleAction.new(name, None)
@@ -355,7 +359,23 @@ class MainWindow(Adw.ApplicationWindow):
                 self._render_search(text, local, [l for l in remote if l.uuid not in seen], err=err)
 
             GLib.timeout_add(300, lambda: (sid == self._search_id and
-                                           net.run_async(self.store.search_ego, done, text), False)[1])
+                                           net.run_async(self.store.search_ego, done, text, sort=self.search_sort), False)[1])
+
+    def _sort_row(self):
+        row = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        row.append(Gtk.Label(label="Sort extensions.gnome.org by"))
+        ids = [i for i, _ in ego.SORTS]
+        drop = Gtk.DropDown.new_from_strings([label for _, label in ego.SORTS])
+        drop.set_selected(ids.index(self.search_sort))
+        drop.update_property([Gtk.AccessibleProperty.LABEL], ["Sort search results"])
+
+        def changed(d, _p):
+            self.search_sort = ids[d.get_selected()]
+            self._on_search(self.search_entry)
+
+        drop.connect("notify::selected", changed)
+        row.append(drop)
+        return row
 
     def _render_search(self, text, local, remote, loading=False, err=None):
         clamp = Adw.Clamp(maximum_size=1100, margin_top=18, margin_bottom=36, margin_start=16, margin_end=16)
@@ -363,6 +383,8 @@ class MainWindow(Adw.ApplicationWindow):
         clamp.set_child(box)
         if local:
             box.append(self._section("In your catalogs", local))
+        if self.store.ego_enabled:
+            box.append(self._sort_row())
         if remote:
             box.append(self._section("On extensions.gnome.org", remote))
         if loading and remote is None:

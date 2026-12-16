@@ -21,6 +21,7 @@ from gi.repository import Adw, GLib, Graphene, Gtk  # noqa: E402
 
 from extstore import paths  # noqa: E402
 from extstore.app import StoreApp  # noqa: E402
+from extstore.ui import dialogs  # noqa: E402
 
 paths.link_host_dconf()  # what main() does
 
@@ -122,6 +123,18 @@ def verify(win):
     assert not win.shell.errors(UUID), win.shell.errors(UUID)
     pump(2)
     screenshot(win, "installed.png")
+    target = int(win.shell.shell_version.split(".")[0]) + 1
+    dialog = dialogs.UpgradeDialog(win)
+    dialog.present(win)
+    wait("the upgrade check reports the extension as not ready",
+         lambda: dialog.summary.get_title() == f"0 of 1 ready for GNOME {target}", 60)
+    port = dialogs.PortDialog(win, win.shell.get(UUID), target)
+    port.present(win)
+    wait("Port sets up a folder for an agent", lambda: port.folder and (port.folder / "TASK.md").exists())
+    pump(1)
+    screenshot(win, "port.png")
+    port.force_close()
+    dialog.force_close()
     win.shell.uninstall(UUID)
     wait("removing it takes it out of the app",
          lambda: all(i.uuid != UUID for i in win.shell.list_installed()))
