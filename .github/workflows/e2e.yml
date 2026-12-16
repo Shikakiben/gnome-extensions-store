@@ -1,0 +1,77 @@
+name: End to end
+# Builds the Flatpak and drives it against a real GNOME Shell: install, log in
+# again, switch off and on from the Installed page, remove.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Some runner hosts' overlayfs cannot rename image-layer directories, which
+      # breaks flatpak-builder's runtime update (tuna-os/.github#380).
+      - name: Make the image's Flatpak installations updatable
+        uses: tuna-os/.github/.github/actions/flatpak-copy-up@6c76230bdd69e19634d9c74d5e3edbd8eacadd9f # main  # zizmor: ignore[ref-version-mismatch] pinned to a reviewed main commit; Renovate bumps the digest
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6.8
+        with:
+          manifest-path: build-aux/org.tunaos.ExtensionsStore.json
+          bundle: gnome-extensions-store-${{ matrix.arch }}.flatpak
+          arch: ${{ matrix.arch }}
+          upload-artifact: false
+          cache-key: e2e-${{ matrix.arch }}-${{ hashFiles('build-aux/*.json') }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-${{ matrix.arch }}
+          path: gnome-extensions-store-${{ matrix.arch }}.flatpak
+          retention-days: 3
+  shell:
+    name: GNOME Shell, Fedora ${{ matrix.fedora }}, ${{ matrix.arch }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {fedora: 44, arch: x86_64, runner: ubuntu-24.04}
+          - {fedora: 45, arch: x86_64, runner: ubuntu-24.04}
+          - {fedora: 44, arch: aarch64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundle-${{ matrix.arch }}
+          path: bundle
+      - name: Build the test system
+        run: docker build --build-arg FEDORA=${{ matrix.fedora }} -t e2e tests/e2e
+      - name: Run
+        run: |
+          mkdir -p out && chmod 777 out
+          docker run --rm --privileged -v "$PWD:/src:ro" -v "$PWD/bundle:/bundle:ro" -v "$PWD/out:/out" \
+            e2e sh /src/tests/e2e/run.sh /bundle/gnome-extensions-store-${{ matrix.arch }}.flatpak /out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-fedora${{ matrix.fedora }}-${{ matrix.arch }}
+          path: out
+          retention-days: 7

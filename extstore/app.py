@@ -83,6 +83,7 @@ class StoreApp(Adw.Application):
 
 
 def main(argv=None) -> int:
+    paths.link_host_dconf()  # before anything reads GSettings
     return StoreApp().run(sys.argv if argv is None else argv)
 
 
