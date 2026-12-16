@@ -69,6 +69,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Read Tuna Desktop's first-party extensions
+        env:
+          EXTSTORE_GITHUB_TOKEN: ${{ github.token }}
         run: python tools/catalog.py tuna-snapshot --out tuna-snapshot.json
       - name: Build the catalog with them
         run: |
