@@ -378,6 +378,14 @@ def fetch(gref: GitRef) -> Fetched:
             # API limits or a self-hosted forge without an API: fall back to git.
             try:
                 return fetch_clone(gref)
+            except installer.NeedsBuild as build:
+                if isinstance(e, net.RateLimited):
+                    # The clone has only the source; the release zip that would have been
+                    # installed is found through the API, so it's the limit that's in the way.
+                    raise SourceError(f"{e} This repository's source has to be built, so the app "
+                                      "installs its release zip, which it looks up through that API. "
+                                      "Try again once the limit resets.") from build
+                raise
             except SourceError:
                 pass
         raise SourceError(str(e)) from e
