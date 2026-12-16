@@ -61,7 +61,7 @@ def prepare(uuid: str, name: str, source: str | Path, target: int) -> Path:
     (folder / "test.sh").chmod(0o755)
     for doc in ("AGENTS.md", "CLAUDE.md"):
         (folder / doc).write_text("Your task is in TASK.md.\n")
-    (folder / ".gitignore").write_text("dist/\nTASK.md\n")
+    (folder / ".gitignore").write_text("dist/\nbuild.log\nTASK.md\n")
     git = ["git", "-C", str(folder), "-c", "user.name=Extensions Store", "-c", "user.email=store@localhost"]
     for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "As installed"]):
         subprocess.run(git + args, check=False, capture_output=True)
