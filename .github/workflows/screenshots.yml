@@ -1,0 +1,54 @@
+name: Screenshots
+# Retakes the README screenshots from the real app with live data (the
+# published catalog and extensions.gnome.org) and opens a pull request when
+# they changed. Monthly, and whenever the interface or the script changes.
+on:
+  schedule:
+    - cron: "23 5 1 * *"
+  push:
+    branches: [main]
+    paths: ["extstore/ui/**", "tools/screenshots.py", ".github/workflows/screenshots.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: screenshots
+  cancel-in-progress: true
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the app's runtime and a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb dbus python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 \
+            webp-pixbuf-loader adwaita-icon-theme fonts-cantarell git
+      - name: Take the screenshots
+        run: /usr/bin/python3 tools/screenshots.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: docs/screenshots
+          retention-days: 7
+      - name: Open a pull request with the new screenshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add docs/screenshots
+          if git diff --cached --quiet; then echo "Screenshots are up to date."; exit 0; fi
+          branch=screenshots/refresh
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git commit -m "Retake the README screenshots"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[0].number')" ]; then
+            gh pr create --head "$branch" --base main --title "Retake the README screenshots" \
+              --body "Retaken from the app by \`tools/screenshots.py\` with live data from the published catalog and extensions.gnome.org."
+          fi
