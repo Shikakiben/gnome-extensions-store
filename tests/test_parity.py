@@ -1,7 +1,7 @@
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
-from extstore.shellbridge import Installed
 from extstore.sources import ego
 from extstore.store import Store
 
@@ -19,7 +19,7 @@ class Comments(unittest.TestCase):
 class Upgrade(unittest.TestCase):
     def test_yes_no_unknown(self):
         def inst(uuid, shells):
-            return Installed(uuid=uuid, name=uuid, shell_versions=shells)
+            return SimpleNamespace(uuid=uuid, name=uuid, shell_versions=shells)
 
         listed = mock.Mock(releases=[1], supported_shells=lambda: ["50", "51"])
         old = mock.Mock(releases=[1], supported_shells=lambda: ["49"])
