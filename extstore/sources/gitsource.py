@@ -112,6 +112,8 @@ def parse(url: str, ref: str = "", subdir: str = "", sha256: str = "") -> GitRef
 
     if p.path.endswith(".zip"):
         return GitRef(url=url, forge="zip", host=host, sha256=sha256)
+    if sha256:  # nothing downstream would check it, so don't install unchecked
+        raise SourceError("This link gives a sha256, but its address isn't a .zip file to check it against.")
 
     def strip_git(name: str) -> str:
         return name[:-4] if name.endswith(".git") else name

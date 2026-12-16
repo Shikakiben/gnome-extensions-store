@@ -67,7 +67,6 @@ class TunaSettingsRules(unittest.TestCase):
         self.assertEqual(c("i", choices=[("0", "Zero")]), "combo")
         self.assertEqual(c("as"), "string-list")
         self.assertIsNone(c("a{ss}"))
-||||||| 554576a
 
 
 class RecentlyUpdated(unittest.TestCase):

@@ -277,6 +277,8 @@ class TestCatalogAndStore(Env):
         self.assertEqual(gitsource.parse("https://e.org/x.shell-extension.zip", sha256=good).sha256, good)
         with self.assertRaises(gitsource.SourceError):
             gitsource.fetch(gitsource.GitRef(url=z.as_uri(), forge="zip", sha256="0" * 64))
+        with self.assertRaises(gitsource.SourceError):  # would be cloned, checksum ignored
+            gitsource.parse("https://e.org/download?id=1", sha256=good)
         f = gitsource.fetch(gitsource.GitRef(url=z.as_uri(), forge="zip", sha256=good))
         self.assertEqual(f.kind, "zip")
         f.cleanup()
