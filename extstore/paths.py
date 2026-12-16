@@ -80,3 +80,24 @@ def distributor_config_dirs() -> list[Path]:
     if extra:
         out = [Path(p) for p in extra.split(":")] + out
     return out
+
+
+def link_host_dconf() -> None:
+    """Let GSettings in the Flatpak read the host's settings.
+
+    dconf reads <config>/dconf/user, and the sandbox's config folder is private,
+    so without this every key reads as unset while writes still reach the host.
+    Editing a list such as enabled-extensions would then replace it.
+    """
+    if not in_flatpak():
+        return
+    host = Path.home() / ".config" / "dconf"
+    mine = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "dconf"
+    if mine == host or (mine.is_symlink() and Path(os.readlink(mine)) == host):
+        return
+    mine.parent.mkdir(parents=True, exist_ok=True)
+    if mine.is_symlink():
+        mine.unlink()
+    elif mine.exists():
+        mine.rename(mine.with_name(f"dconf.old-{os.getpid()}"))
+    mine.symlink_to(host)

@@ -1,0 +1,5 @@
+ARG FEDORA=44
+FROM registry.fedoraproject.org/fedora:${FEDORA}
+RUN dnf -y -q install gnome-shell flatpak dbus-daemon dconf python3 python3-dbusmock util-linux
+RUN flatpak remote-add --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+RUN useradd -m tester
