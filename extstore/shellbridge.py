@@ -58,6 +58,8 @@ class Installed:
     shell_versions: list[str] = field(default_factory=list)
     url: str = ""
     loaded: bool = True  # False: files are on disk but the shell hasn't read them yet
+    capabilities: list[tuple[str, str]] = field(default_factory=list)  # Tuna: (name, what it allows)
+    platform: str = "gnome"
 
     @property
     def is_system(self) -> bool:
@@ -71,6 +73,8 @@ class Installed:
             return "Error: " + (self.error or "it failed to start")
         if self.state == STATE_OUT_OF_DATE:
             return "Not compatible with this GNOME version"
+        if self.state == STATE_INACTIVE and self.error:
+            return self.error
         if self.has_update:
             return "Update ready, applies at next login"
         return ""

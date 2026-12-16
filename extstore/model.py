@@ -54,6 +54,7 @@ class Release:
     sha256: str = ""
     commit: str = ""
     ego_version_pk: int | None = None
+    arch: str = ""  # Tuna builds are per architecture; "" fits any
 
 
 @dataclass
@@ -76,9 +77,21 @@ class Listing:
     git_subdir: str = ""
     reviewed_by: str = ""
     popularity: int = 0
+    platform: str = "gnome"  # "gnome" (a GNOME Shell extension) or "tuna" (a Tuna Desktop one)
+    capabilities: list[str] = field(default_factory=list)  # Tuna: what enabling it grants
+    bundled: bool = False  # ships inside the desktop itself: nothing to download, off until turned on
 
     def release_for(self, shell_version: str | None) -> Release | None:
-        """Newest release that says it works with this GNOME Shell."""
+        """Newest release that works here: for GNOME, one that says it works
+        with this GNOME Shell; for Tuna, one built for this machine's
+        architecture (shell_version is then the extension API version)."""
+        if self.platform == "tuna":
+            from .desktop import machine
+            for rel in self.releases:
+                if rel.arch in ("", machine()) and (not shell_version or not rel.shell_versions
+                                                    or shell_version in rel.shell_versions):
+                    return rel
+            return None
         if not self.releases:
             return None
         if not shell_version:

@@ -7,9 +7,10 @@ import urllib.parse
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
-from .. import installer, links, net
+from .. import desktop, installer, links, net
 from ..model import Listing, Trust
 from ..shellbridge import ShellBridge
+from ..tunabridge import TunaBridge
 from ..sources import ego, gitsource
 from ..store import Store, UpdateInfo
 from . import dialogs
@@ -21,8 +22,9 @@ class MainWindow(Adw.ApplicationWindow):
     def __init__(self, app, shell: ShellBridge | None = None, store: Store | None = None):
         super().__init__(application=app, title="GNOME Extensions Store", default_width=1080, default_height=760)
         self.set_size_request(360, 400)
-        self.shell = shell or ShellBridge()
+        self.shell = shell or (TunaBridge() if desktop.detect() == desktop.TUNA else ShellBridge())
         self.store = store or Store(shell=self.shell)
+        self.tuna = self.store.platform == desktop.TUNA
         self.installed: dict = {}
         self.updates: list[UpdateInfo] = []
         self._search_id = 0
@@ -47,7 +49,8 @@ class MainWindow(Adw.ApplicationWindow):
         sec.append("Install from a Zip File…", "win.install-file")
         menu.append_section(None, sec)
         sec = Gio.Menu()
-        sec.append("Submit an Extension…", "win.submit")
+        if self.store.platform == desktop.GNOME:  # Tuna extensions aren't submitted through the form yet
+            sec.append("Submit an Extension…", "win.submit")
         sec.append("Sources…", "win.sources")
         sec.append("Refresh", "win.refresh")
         menu.append_section(None, sec)
@@ -162,7 +165,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.store.refresh_catalogs(max_age=0 if force else 3600)
             popular, recent = [], []
             errs = []
-            if self.store.cfg.use_ego:
+            if self.store.ego_enabled:
                 # Independent queries: one failing leaves the other section.
                 # (extensions.gnome.org's sorts are popularity, downloads,
                 # created, name and relevance; "recent" now answers 404.)
@@ -260,13 +263,20 @@ class MainWindow(Adw.ApplicationWindow):
             box.append(self._section("New on extensions.gnome.org", recent[:12]))
 
         if not shown_any:
-            btn = Gtk.Button(label="Install from a Link…", halign=Gtk.Align.CENTER)
+            btn = Gtk.Button(label="Install from a Link…" if not self.tuna else "Install from a Package…",
+                             halign=Gtk.Align.CENTER)
             btn.add_css_class("pill")
             btn.add_css_class("suggested-action")
             btn.connect("clicked", lambda *_: self.show_link_install())
-            box.append(status_page("network-offline-symbolic", "Nothing to Show Yet",
-                                   "No source could be reached. You can still install from a git link or "
-                                   "a zip file, and manage what's installed.", btn))
+            if self.tuna and not problems:
+                box.append(status_page("application-x-addon-symbolic", "No Tuna Extensions Listed Yet",
+                                       "Extensions that come with Tuna Desktop are under Installed. You can "
+                                       "also install one from a .tuna-extension.zip package.", btn))
+            else:
+                box.append(status_page("network-offline-symbolic", "Nothing to Show Yet",
+                                       "No source could be reached. You can still install from "
+                                       + ("a package file" if self.tuna else "a git link or a zip file")
+                                       + ", and manage what's installed.", btn))
         self.explore_content.set_child(clamp)
         if not self.search_entry.get_text():
             self.explore.set_visible_child_name("home")
@@ -335,8 +345,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.explore.set_visible_child_name("search")
             return
         local = self.store.search_catalogs(text)
-        self._render_search(text, local, None, loading=self.store.cfg.use_ego)
-        if self.store.cfg.use_ego:
+        self._render_search(text, local, None, loading=self.store.ego_enabled)
+        if self.store.ego_enabled:
             def done(res, err):
                 if sid != self._search_id:
                     return
@@ -378,7 +388,7 @@ class MainWindow(Adw.ApplicationWindow):
         top.add(sw)
         if not self.shell.available:
             lab = Gtk.Label(wrap=True, xalign=0, margin_top=12, label=(
-                "GNOME Shell isn't reachable, so changes take effect the next time you log in to GNOME."))
+                f"{self.store.platform_name} isn't reachable, so changes take effect the next time you log in."))
             lab.add_css_class("warning-box")
             top.add(lab)
         page.add(top)
@@ -392,7 +402,8 @@ class MainWindow(Adw.ApplicationWindow):
         add.connect("clicked", lambda *_: self.show_link_install())
         g.set_header_suffix(add)
         if not user:
-            g.set_description("Nothing yet. Find extensions in Explore, or install one from a git link.")
+            g.set_description("Nothing yet. Find extensions in Explore, or install one from "
+                              + ("a package file." if self.tuna else "a git link."))
         for i in user:
             g.add(self._installed_row(i, origins))
         page.add(g)
@@ -532,6 +543,16 @@ class MainWindow(Adw.ApplicationWindow):
         net.run_async(work, done)
 
     def show_link_install(self, url="", ref="", subdir="", file_path="", choose_file=False):
+        if self.tuna:
+            if url and not url.split("?")[0].endswith(".zip"):
+                self.toast("Tuna extensions install from a catalog or a .tuna-extension.zip package, "
+                           "not from a git repository.", 8)
+                return
+            d = dialogs.TunaPackageDialog(self, url, file_path)
+            d.present(self)
+            if choose_file:
+                d._choose_file()
+            return
         d = dialogs.LinkInstallDialog(self, url, ref, subdir, file_path)
         d.present(self)
         if choose_file:
@@ -558,19 +579,31 @@ class MainWindow(Adw.ApplicationWindow):
         if l.source_kind == "ego":
             self._install_ego(l)
             return
+        if l.bundled:
+            self.toast(f"{l.name} comes with Tuna Desktop, but this system doesn't have it. "
+                       "Update Tuna Desktop to get it.", 8)
+            return
         rel = l.release_for(self.store.shell_version)
         if rel is None:
             if not l.releases:
                 self.toast("This listing has no download.")
+                return
+            if self.tuna:  # built for another architecture or API: it can't run here, so no "anyway"
+                self.toast(f"{l.name} isn't built for this computer ({desktop.machine()}) and Tuna's "
+                           f"extension API {self.store.shell_version}.", 8)
                 return
             self._confirm(f"Install {l.name} Anyway?",
                           f"It doesn't list GNOME {self.store.shell_version} as supported, so it may not start.",
                           "Install Anyway", lambda: self._install_catalog(l, l.releases[0], True))
             return
         if l.trust == Trust.UNREVIEWED:
-            self._confirm("Install Unreviewed Code?",
-                          "Nobody has reviewed this extension yet. It will run inside GNOME Shell with the "
-                          "same access to your session as you have.", "Install",
+            body = ("Nobody has reviewed this extension yet. It will run inside GNOME Shell with the "
+                    "same access to your session as you have.")
+            if self.tuna:
+                body = ("Nobody has reviewed this extension yet. It runs as a program with the same access "
+                        "to your files and accounts as you have; its capabilities only limit what it can "
+                        "do to the Tuna shell.")
+            self._confirm("Install Unreviewed Code?", body, "Install",
                           lambda: self._install_catalog(l, rel, False))
             return
         self._install_catalog(l, rel, False)
@@ -618,12 +651,16 @@ class MainWindow(Adw.ApplicationWindow):
 
     def after_install(self, res, update=False):
         try:
+            if hasattr(self.shell, "reload"):
+                self.shell.reload()  # Tuna: re-read manifests, so it can start now
             if not res.staged:
                 self.shell.set_enabled(res.uuid, True)
         except Exception as e:  # noqa: BLE001
             self.toast(str(e), 8)
         name = res.metadata.get("name", res.uuid)
-        if res.staged:
+        if self.tuna:
+            msg = f"{'Updated' if update else 'Installed'} {name} and turned it on."
+        elif res.staged:
             msg = f"{'Updated' if update else 'Installed'} {name}. The new version starts after you log out and back in."
         elif self.shell.available:
             msg = f"Installed {name}. It starts after you log out and back in."

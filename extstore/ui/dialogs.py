@@ -8,7 +8,7 @@ import urllib.parse
 
 from gi.repository import Adw, Gio, Gtk, Pango
 
-from .. import installer, links, net, review
+from .. import installer, links, net, review, tuna
 from ..model import CATEGORIES, shell_matches
 from ..sources import gitsource
 from .widgets import loading_page
@@ -242,6 +242,180 @@ class LinkInstallDialog(Adw.Dialog):
         net.run_async(work, done)
 
 
+class TunaPackageDialog(Adw.Dialog):
+    """Install a Tuna Desktop extension from a .tuna-extension.zip link or file:
+    shows what's in it, what enabling it grants and that nobody reviewed it."""
+
+    def __init__(self, window, url: str = "", file_path: str = ""):
+        super().__init__(title="Install a Tuna Extension", content_width=560, content_height=640)
+        self.win = window
+        self.zip_path = None
+        self.sha = ""
+        view = Adw.ToolbarView()
+        view.add_top_bar(Adw.HeaderBar())
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        view.set_content(self.stack)
+        self.set_child(view)
+        self.connect("closed", self._cleanup)
+
+        page = Adw.PreferencesPage()
+        page.add(Adw.PreferencesGroup(description=(
+            "Paste a link to a .tuna-extension.zip package, or choose one from your computer. A package "
+            "holds the extension's manifest and its program. Nothing is installed until you confirm.")))
+        g = Adw.PreferencesGroup()
+        self.url_row = Adw.EntryRow(title="Package link (https://…)", text=url)
+        self.url_row.connect("entry-activated", lambda *_: self.lookup())
+        g.add(self.url_row)
+        page.add(g)
+        btns = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, margin_top=12)
+        look = Gtk.Button(label="Look Up")
+        look.add_css_class("pill")
+        look.add_css_class("suggested-action")
+        look.connect("clicked", lambda *_: self.lookup())
+        btns.append(look)
+        choose = Gtk.Button(label="Choose a File…")
+        choose.add_css_class("pill")
+        choose.connect("clicked", self._choose_file)
+        btns.append(choose)
+        bg = Adw.PreferencesGroup()
+        bg.add(btns)
+        page.add(bg)
+        self.stack.add_named(page, "form")
+        self.stack.add_named(loading_page("Fetching and checking…"), "loading")
+        self.review_holder = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        self.stack.add_named(self.review_holder, "review")
+        if file_path:
+            self._use_file(file_path)
+        elif url:
+            self.lookup()
+
+    def _cleanup(self, *_):
+        if self.zip_path:
+            self.zip_path.unlink(missing_ok=True)
+            self.zip_path = None
+
+    def _choose_file(self, *_):
+        fd = Gtk.FileDialog(title="Choose a Tuna Extension Package")
+        filt = Gtk.FileFilter(name="Tuna extension packages")
+        filt.add_pattern("*.zip")
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        store.append(filt)
+        fd.set_filters(store)
+
+        def done(d, res):
+            try:
+                f = d.open_finish(res)
+            except Exception:  # noqa: BLE001 - cancelled
+                return
+            if f and f.get_path():
+                self._use_file(f.get_path())
+
+        fd.open(self.win, None, done)
+
+    def _use_file(self, path):
+        self.stack.set_visible_child_name("loading")
+        net.run_async(lambda: net.copy_local(path, ".zip"), lambda p, err: self._show(p, err, path))
+
+    def lookup(self):
+        url = self.url_row.get_text().strip()
+        if urllib.parse.urlparse(url).scheme != "https":
+            self.win.toast("Package links must start with https://")
+            return
+        self.stack.set_visible_child_name("loading")
+        net.run_async(net.download_to_file, lambda p, err: self._show(p, err, url), url, suffix=".zip")
+
+    def _show(self, path, err, source):
+        self._cleanup()
+        insp = None
+        if not err:
+            self.zip_path = path
+            try:
+                insp = tuna.inspect_package(path)
+                self.sha = net.sha256_file(path)
+            except installer.InstallError as e:
+                err = e
+        if err:
+            self.stack.set_visible_child_name("form")
+            dlg = Adw.AlertDialog(heading="Couldn't Use This Package", body=str(err))
+            dlg.add_response("ok", "OK")
+            dlg.present(self)
+            return
+        m = insp.manifest
+        page = Adw.PreferencesPage()
+        head = Adw.PreferencesGroup()
+        title = Gtk.Label(label=m.name, xalign=0, wrap=True)
+        title.add_css_class("title-2")
+        head.add(title)
+        if m.description:
+            d = Gtk.Label(label=m.description[:600], xalign=0, wrap=True)
+            d.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            d.add_css_class("dim-label")
+            head.add(d)
+        page.add(head)
+        facts = Adw.PreferencesGroup(title="What will be installed")
+        facts.add(Adw.ActionRow(title="Extension id", subtitle=m.id, subtitle_selectable=True))
+        facts.add(Adw.ActionRow(title="From", subtitle=source, subtitle_selectable=True))
+        if m.license:
+            facts.add(Adw.ActionRow(title="License", subtitle=m.license))
+        facts.add(Adw.ActionRow(title="SHA-256", subtitle=self.sha, subtitle_selectable=True))
+        facts.add(Adw.ActionRow(title="Files", subtitle=f"{len(insp.files)} files, "
+                                f"{max(1, insp.unpacked_size // 1024)} KB"))
+        if m.id in self.win.installed:
+            facts.add(Adw.ActionRow(title="Already installed", subtitle="This will replace the installed copy."))
+        page.add(facts)
+        caps = Adw.PreferencesGroup(title="What it can do", description=(
+            "Turning it on grants exactly these." if m.capabilities else "It asks for no capabilities."))
+        for c in m.capabilities:
+            caps.add(Adw.ActionRow(title=tuna.CAPABILITIES[c], subtitle=c))
+        page.add(caps)
+        warn = Adw.PreferencesGroup()
+        w = Gtk.Label(xalign=0, wrap=True, label=(
+            "Nobody has reviewed this package, and the app can't read what its program does. It runs with "
+            "the same access to your files and accounts as you have; capabilities only limit what it can do "
+            "to the Tuna shell. Install it only if you trust where it came from."))
+        w.add_css_class("warning-box")
+        warn.add(w)
+        page.add(warn)
+        row = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, margin_top=6)
+        back = Gtk.Button(label="Back")
+        back.add_css_class("pill")
+        back.connect("clicked", lambda *_: (self._cleanup(), self.stack.set_visible_child_name("form")))
+        row.append(back)
+        go = Gtk.Button(label="Install")
+        go.add_css_class("pill")
+        go.add_css_class("suggested-action")
+        go.connect("clicked", lambda *_: self._install(source))
+        row.append(go)
+        bg = Adw.PreferencesGroup()
+        bg.add(row)
+        page.add(bg)
+        self.review_holder.set_child(page)
+        self.stack.set_visible_child_name("review")
+
+    def _install(self, source):
+        path, loaded = self.zip_path, self.win.loaded_uuids()
+        self.stack.set_visible_child_name("loading")
+
+        def work():
+            res = self.win.store.install_file(path, loaded)
+            installer.save_origin(res.uuid, {"source": "zip" if source.startswith("https:") else "file",
+                                             "git": source if source.startswith("https:") else "",
+                                             "sha256": self.sha, "trust": "unreviewed", "version": ""})
+            return res
+
+        def done(res, err):
+            if err:
+                self.stack.set_visible_child_name("review")
+                dlg = Adw.AlertDialog(heading="Install Failed", body=str(err))
+                dlg.add_response("ok", "OK")
+                dlg.present(self)
+                return
+            self.close()
+            self.win.after_install(res)
+
+        net.run_async(work, done)
+
+
 class SubmitDialog(Adw.Dialog):
     """Publish an extension to an Extensions Store catalog without going
     through extensions.gnome.org. The app checks the code locally, then
@@ -437,6 +611,7 @@ class SourcesDialog(Adw.PreferencesDialog):
         self.ego = Adw.SwitchRow(title="Show extensions.gnome.org", active=window.store.cfg.use_ego)
         self.ego.connect("notify::active", self._toggle_ego)
         g.add(self.ego)
+        g.set_visible(window.store.platform == "gnome")  # nothing there for Tuna Desktop
         page.add(g)
         self.cats = Adw.PreferencesGroup(title="Catalogs", description=(
             "Catalogs list extensions reviewed by their maintainers, with pinned downloads and checksums."))

@@ -78,6 +78,31 @@ Check your extension against the review rules, fill in the listing and send it t
   <img src="docs/screenshots/09-submit.png" alt="Submit an extension">
 </picture>
 
+## GNOME Shell and Tuna Desktop
+
+The store manages whichever desktop it's running on, and only shows that
+desktop's extensions. On GNOME Shell that's extensions.gnome.org, the
+catalogs and git links. On [Tuna Desktop](https://github.com/tuna-os/tuna-desktop),
+which replaces GNOME Shell, it's Tuna's own extensions: a manifest plus a
+program the shell runs, with the capabilities each one asks for shown before
+you install it. There is no extensions.gnome.org there, because those
+extensions are JavaScript for GNOME Shell and Tuna doesn't run them. The
+desktop is detected from `XDG_CURRENT_DESKTOP` (Tuna's session sets
+`Tuna:GNOME`); `EXTSTORE_DESKTOP=gnome|tuna` overrides it. The same catalog
+serves both: each entry says which desktop it's for.
+
+Tuna extensions install into `~/.local/share/tuna/extensions` and are turned on
+through Tuna's `org.tuna.shell.extensions` setting. The ones that ship with Tuna
+are listed as part of the system. Tuna extensions come from a catalog or a
+`.tuna-extension.zip` package (a zip of `<id>.toml` and an `<id>/` folder); git
+links and the submission form are GNOME-only for now. See
+[docs/catalog-format.md](docs/catalog-format.md#tuna-desktop-extensions).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/tuna/dark/02-details.png">
+  <img src="docs/screenshots/tuna/02-details.png" alt="A Tuna extension's page, listing what it can do">
+</picture>
+
 ## How it works
 
 **Sources.** extensions.gnome.org is on by default: the Explore page shows its
@@ -165,7 +190,8 @@ extension folders and GNOME Shell's enabled-extensions setting.
 
 ### Retaking the screenshots
 
-`python3 tools/screenshots.py` runs the app under Xvfb with a stand-in GNOME
+`python3 tools/screenshots.py` (and `--desktop tuna` for the Tuna Desktop ones, in
+`docs/screenshots/tuna/`) runs the app under Xvfb with a stand-in GNOME
 Shell, a few real extensions installed into a throwaway home, and the live
 catalog, then writes `docs/screenshots/` in light and dark style. It needs
 network access, `xvfb-run`, `dbus-run-session` and `webp-pixbuf-loader`. The

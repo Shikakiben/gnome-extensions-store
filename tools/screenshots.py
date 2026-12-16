@@ -51,6 +51,12 @@ SUBMIT_GIT = "https://github.com/Tudmotu/gnome-shell-extension-clipboard-indicat
 SUBMIT_REF = "v73"
 SHELL_VERSION = "48.2"
 
+# Tuna Desktop's own extensions: the manifests of the ones that ship with it,
+# read live from its repository and shown as part of the system.
+TUNA_MANIFESTS_API = "https://api.github.com/repos/tuna-os/tuna-desktop/contents/share/tuna/extensions"
+TUNA_DETAILS_ID = "org.tuna.extensions.Tailscale"
+TUNA_NAMES = ["01-explore", "02-details", "05-installed"]
+
 NAMES = ["01-explore", "02-details", "03-details-unreviewed", "04-confirm-unreviewed",
          "05-installed", "06-search", "08-link-review", "09-submit"]
 
@@ -79,6 +85,10 @@ def prepare_home(tmp: Path) -> dict[str, str]:
         "EXTSTORE_SHELL_DATA_HOME": str(tmp / "shell"),
         "EXTSTORE_CONFIG_DIRS": str(tmp / "etc"),
         "FAKE_SHELL_SYSTEM_DIR": str(tmp / "system-extensions"),
+        "TUNA_SYSTEM_SHARE": str(tmp / "system-share"),
+        "XDG_DATA_DIRS": f"{tmp / 'system-share'}:/usr/share" if os.environ.get("EXTSTORE_SHOTS_DESKTOP") == "tuna"
+        else os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share"),
+        "EXTSTORE_DESKTOP": os.environ.get("EXTSTORE_SHOTS_DESKTOP", "gnome"),
         "FAKE_SHELL_VERSION": SHELL_VERSION,
         "GSETTINGS_BACKEND": "memory",
         "LANG": "C.UTF-8",
@@ -87,6 +97,22 @@ def prepare_home(tmp: Path) -> dict[str, str]:
         if v.startswith(str(tmp)):
             Path(v).mkdir(parents=True, exist_ok=True)
     return env
+
+
+def seed_tuna(env: dict[str, str]) -> list[str]:
+    """Put Tuna's real manifests where a Tuna system keeps them. Returns the
+    ids to show as running."""
+    import json
+    import urllib.request
+    sys.path.insert(0, str(ROOT))
+    from extstore import net, tuna
+
+    dest = Path(env["TUNA_SYSTEM_SHARE"]) / "tuna" / "extensions"
+    dest.mkdir(parents=True, exist_ok=True)
+    for item in net.fetch_json(TUNA_MANIFESTS_API):
+        if item.get("name", "").endswith(".toml") and item.get("download_url"):
+            (dest / item["name"]).write_bytes(net.fetch_bytes(item["download_url"]))
+    return [m.id for m, _o, _p in tuna.scan_installed()][:4]
 
 
 def seed_extensions(env: dict[str, str]) -> list[str]:
@@ -133,12 +159,14 @@ def main_inner(a) -> int:
     os.environ.update(env)
     fake = None
     try:
-        enabled = seed_extensions(env)
+        tuna_mode = env["EXTSTORE_DESKTOP"] == "tuna"
+        enabled = seed_tuna(env) if tuna_mode else seed_extensions(env)
         if not enabled:
-            print("Couldn't fetch any extension from extensions.gnome.org.", file=sys.stderr)
+            print("Couldn't fetch any extensions to show.", file=sys.stderr)
             return 1
-        os.environ["FAKE_SHELL_ENABLED"] = __import__("json").dumps(enabled)
-        fake = subprocess.Popen([sys.executable, str(ROOT / "tests" / "fake_shell.py")],
+        os.environ["FAKE_TUNA_ENABLED" if tuna_mode else "FAKE_SHELL_ENABLED"] = __import__("json").dumps(enabled)
+        fake = subprocess.Popen([sys.executable, str(ROOT / "tests" / ("fake_tuna_shell.py" if tuna_mode
+                                                                       else "fake_shell.py"))],
                                 stdout=subprocess.PIPE, text=True, env=os.environ)
         if "ready" not in (fake.stdout.readline() or ""):
             print("The stand-in GNOME Shell didn't start.", file=sys.stderr)
@@ -163,7 +191,7 @@ class Shooter:
         self.Adw, self.GLib, self.Gtk, self.net = Adw, GLib, Gtk, net
         self.a, self.tmp = a, tmp
         self.out = Path(a.out)
-        self.only = [n for n in a.only.split(",") if n] or NAMES
+        self.only = [n for n in a.only.split(",") if n] or (TUNA_NAMES if a.desktop == "tuna" else NAMES)
         self.stage = tmp / "stage"
         self.failed: list[str] = []
         self.inflight = 0
@@ -299,7 +327,12 @@ class Shooter:
 
     def s_02(self, name, scheme):
         self._home()
-        self.win.show_details(self._listing(DETAILS_UUID))
+        if self.a.desktop == "tuna":
+            from extstore import installer
+            inst = self.win.installed[TUNA_DETAILS_ID]
+            self.win.show_details(self.win._listing_for(inst, installer.load_origins()))
+        else:
+            self.win.show_details(self._listing(DETAILS_UUID))
         self.settle()
         self.shot(name, scheme)
         self._home()
@@ -378,8 +411,13 @@ class Shooter:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", default=str(ROOT / "docs" / "screenshots"))
+    ap.add_argument("--desktop", choices=["gnome", "tuna"], default="gnome",
+                    help="which desktop's store to shoot; tuna writes OUT/tuna/")
     ap.add_argument("--only", default="", help="comma-separated screen names, e.g. 01-explore,05-installed")
     a = ap.parse_args()
+    if a.desktop == "tuna" and a.out == str(ROOT / "docs" / "screenshots"):
+        a.out = str(ROOT / "docs" / "screenshots" / "tuna")
+    os.environ["EXTSTORE_SHOTS_DESKTOP"] = a.desktop
     reexec_in_session()
     if os.environ.get("EXTSTORE_SHOTS_DEBUG"):
         import faulthandler

@@ -1,0 +1,209 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import json
+import os
+import unittest
+import zipfile
+
+from tests.test_core import Env
+
+MANIFEST = """\
+id = "org.example.Clock"
+name = "Clock"
+description = "A clock"
+exec = "org.example.Clock/clock"
+api = 1
+capabilities = ["add-indicator", "send-notification"]
+license = "GPL-3.0-or-later"
+"""
+
+
+class TunaCase(Env):
+    def package(self, manifest=MANIFEST, files=None, name="clock.tuna-extension.zip"):
+        z = self.tmp / name
+        files = {"org.example.Clock.toml": manifest, "org.example.Clock/clock": "#!/bin/sh\nexit 0\n"} \
+            if files is None else files
+        with zipfile.ZipFile(z, "w") as zf:
+            for n, data in files.items():
+                zf.writestr(n, data)
+        return z
+
+
+class DesktopDetection(unittest.TestCase):
+    def setUp(self):
+        self._env = dict(os.environ)
+        for k in ("EXTSTORE_DESKTOP", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP"):
+            os.environ.pop(k, None)
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self._env)
+
+    def test_detect(self):
+        from extstore import desktop
+        self.assertEqual(desktop.detect(), "gnome")
+        os.environ["XDG_CURRENT_DESKTOP"] = "GNOME"
+        self.assertEqual(desktop.detect(), "gnome")
+        os.environ["XDG_CURRENT_DESKTOP"] = "Tuna:GNOME"  # Tuna's session also says GNOME
+        self.assertEqual(desktop.detect(), "tuna")
+        os.environ["XDG_CURRENT_DESKTOP"] = "ubuntu:GNOME"
+        os.environ["XDG_SESSION_DESKTOP"] = "tuna"
+        self.assertEqual(desktop.detect(), "tuna")
+        os.environ["EXTSTORE_DESKTOP"] = "gnome"
+        self.assertEqual(desktop.detect(), "gnome")
+
+
+class Manifests(TunaCase):
+    def test_valid(self):
+        from extstore import tuna
+        m = tuna.parse_manifest(MANIFEST)
+        self.assertEqual((m.id, m.capabilities), ("org.example.Clock", ["add-indicator", "send-notification"]))
+
+    def test_rejects(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+        bad = [MANIFEST.replace("add-indicator", "read-clipboard"),
+               MANIFEST + 'surprise = 1\n',
+               MANIFEST.replace("api = 1", "api = 2"),
+               MANIFEST.replace('exec = "org.example.Clock/clock"', 'exec = "/usr/bin/clock"'),
+               MANIFEST.replace('exec = "org.example.Clock/clock"', 'exec = "org.example.Clock/../x"'),
+               MANIFEST.replace('exec = "org.example.Clock/clock"', 'exec = "other/clock"'),
+               MANIFEST.replace("org.example.Clock\"\nname", "clock\"\nname"),
+               "not = toml = at all"]
+        for text in bad:
+            with self.assertRaises(InstallError, msg=text):
+                tuna.parse_manifest(text)
+
+    def test_system_manifest_may_use_absolute_exec(self):
+        from extstore import tuna
+        m = tuna.parse_manifest(MANIFEST.replace('exec = "org.example.Clock/clock"', 'exec = "/usr/libexec/x"'),
+                                user=False)
+        self.assertEqual(m.exec, "/usr/libexec/x")
+
+
+class Packages(TunaCase):
+    def test_install_and_remove(self):
+        from extstore import tuna
+        res = tuna.install_package(self.package(), expect_id="org.example.Clock")
+        self.assertEqual(res.uuid, "org.example.Clock")
+        base = tuna.user_dir()
+        self.assertTrue((base / "org.example.Clock.toml").is_file())
+        self.assertTrue(os.access(base / "org.example.Clock" / "clock", os.X_OK))
+        found = tuna.scan_installed()
+        self.assertEqual([(m.id, o) for m, o, _ in found], [("org.example.Clock", "user")])
+        tuna.install_package(self.package())  # replacing keeps one copy
+        tuna.remove_files("org.example.Clock")
+        self.assertEqual(tuna.scan_installed(), [])
+        self.assertEqual([p.name for p in base.iterdir()], [])
+
+    def test_refuses_bad_packages(self):
+        from extstore import tuna
+        from extstore.installer import InstallError
+        cases = {
+            "stray file": {"org.example.Clock.toml": MANIFEST, "org.example.Clock/clock": "x", "evil": "x"},
+            "missing exec": {"org.example.Clock.toml": MANIFEST},
+            "traversal": {"org.example.Clock.toml": MANIFEST, "../x": "x"},
+            "two manifests": {"org.example.Clock.toml": MANIFEST, "b.toml": MANIFEST,
+                              "org.example.Clock/clock": "x"},
+        }
+        for label, files in cases.items():
+            with self.assertRaises(InstallError, msg=label):
+                tuna.install_package(self.package(files=files))
+        with self.assertRaises(InstallError):
+            tuna.install_package(self.package(), expect_id="org.example.Other")
+
+    def test_gnome_installer_explains_a_tuna_package(self):
+        from extstore import installer
+        with self.assertRaises(installer.InstallError) as cm:
+            installer.inspect_zip(self.package())
+        self.assertIn("Tuna Desktop", str(cm.exception))
+
+
+class Filtering(TunaCase):
+    def catalog(self):
+        from extstore.sources import catalog
+        sha = "0" * 64
+        data = {"format": 1, "name": "T", "sections": [{"id": "s", "title": "S", "uuids": ["a@b.c", "org.example.Clock"]}],
+                "extensions": [
+                    {"uuid": "a@b.c", "name": "Gnome One", "releases": [
+                        {"version": "1", "shell_versions": ["48"], "download": "a.zip", "sha256": sha}]},
+                    {"uuid": "org.example.Clock", "name": "Clock", "platform": "tuna",
+                     "capabilities": ["add-indicator"], "releases": [
+                         {"version": "2", "arch": "aarch64", "shell_versions": ["1"], "download": "t-a.zip", "sha256": sha},
+                         {"version": "2", "arch": "x86_64", "shell_versions": ["1"], "download": "t-x.zip", "sha256": sha}]},
+                    {"uuid": "ego@x.y", "name": "From EGO", "origin": "ego"}]}
+        return catalog.parse(data, "https://example.org/index.json")
+
+    def store(self, platform):
+        from extstore.store import Store
+        from extstore.config import Config
+        s = Store(shell=type("S", (), {"shell_version": "1" if platform == "tuna" else "48.2"})(),
+                  cfg=Config(), platform=platform)
+        s.catalogs = [self.catalog()]
+        return s
+
+    def test_each_desktop_sees_only_its_own(self):
+        self.assertEqual([l.uuid for l in self.store("gnome").catalog_listings()], ["a@b.c", "ego@x.y"])
+        t = self.store("tuna")
+        self.assertEqual([l.uuid for l in t.catalog_listings()], ["org.example.Clock"])
+        self.assertEqual([l.uuid for l in t.own_listings(t.catalogs[0])], ["org.example.Clock"])
+        self.assertEqual(t.search_catalogs("gnome"), [])
+        self.assertEqual(t.search_ego("anything"), ([], 0))  # extensions.gnome.org is GNOME-only
+        self.assertFalse(t.ego_enabled)
+        self.assertTrue(self.store("gnome").ego_enabled)
+
+    def test_release_matches_machine_arch(self):
+        from extstore import desktop
+        l = self.store("tuna").catalog_listings()[0]
+        self.assertEqual(l.capabilities, ["add-indicator"])
+        rel = l.release_for("1")
+        self.assertEqual(rel.arch, desktop.machine() if desktop.machine() in ("x86_64", "aarch64") else None)
+        self.assertIsNone(l.release_for("2"))  # a different extension API
+
+    def test_catalog_install_goes_through_tuna(self):
+        import hashlib
+        from extstore import net, tuna
+        from extstore.store import Store
+        from extstore.config import Config
+        z = self.package()
+        digest = hashlib.sha256(z.read_bytes()).hexdigest()
+        from extstore.model import Listing, Release
+        l = Listing(uuid="org.example.Clock", name="Clock", platform="tuna",
+                    releases=[Release(version="2", download=z.as_uri(), sha256=digest)])
+        s = Store(shell=object(), cfg=Config(), platform="tuna")
+        res = s.install_catalog_release(l, l.releases[0], set())
+        self.assertEqual(res.uuid, "org.example.Clock")
+        self.assertEqual(json.loads((net.paths.app_data_dir() / "installed.json").read_text())
+                         ["org.example.Clock"]["version"], "2")
+        self.assertTrue((tuna.user_dir() / "org.example.Clock.toml").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class Bundled(TunaCase):
+    def test_first_party_entries(self):
+        import sys
+        sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent / "tools"))
+        import catalog as tool
+        from extstore import tuna
+        from extstore.sources import catalog
+        man = tuna.parse_manifest(MANIFEST.replace('exec = "org.example.Clock/clock"', 'exec = "/usr/libexec/x"')
+                                  + 'gnome-uuid = ["clock@example.org"]\n', user=False)
+        entry = tool.tuna_bundled_entry(man)
+        index = {"format": 1, "name": "T", "sections": [dict(tool.TUNA_SECTION, uuids=[man.id])],
+                 "extensions": [entry]}
+        cat = catalog.parse(index, "https://example.org/index.json")
+        l = cat.listings[0]
+        self.assertTrue(l.bundled)
+        self.assertEqual((l.platform, l.trust.value, l.releases), ("tuna", "system", []))
+        self.assertIn("clock@example.org", l.description)
+
+
+class SettingsTable(unittest.TestCase):
+    def test_settings_table_is_accepted(self):
+        from extstore import tuna
+        m = tuna.parse_manifest(
+            'id = "org.example.Clock"\nname = "Clock"\nexec = "org.example.Clock/run"\napi = 1\n'
+            '[settings]\nschema = "org.example.clock"\n[[settings.row]]\nkey = "k"\ntitle = "T"\n')
+        self.assertEqual(m.id, "org.example.Clock")

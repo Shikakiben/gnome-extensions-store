@@ -74,6 +74,7 @@ def parse(data: dict, url: str, name: str = "") -> Catalog:
             cat.listings.append(ego_mod.listing_from_entry(e))
             continue
         review = e.get("review") or {}
+        bundled = e.get("platform") == "tuna" and bool(e.get("bundled"))
         reviewed = review.get("status") == "reviewed"
         rels = []
         for r in e.get("releases", []):
@@ -85,6 +86,7 @@ def parse(data: dict, url: str, name: str = "") -> Catalog:
                 download=_abs(url, r["download"]),
                 sha256=str(r["sha256"]),
                 commit=str(r.get("commit", "")),
+                arch=str(r.get("arch", "")),
             ))
         src = e.get("source") or {}
         cat.listings.append(Listing(
@@ -100,7 +102,10 @@ def parse(data: dict, url: str, name: str = "") -> Catalog:
                          for s in e.get("screenshots", []) if isinstance(s, dict) and s.get("url")],
             releases=rels,
             categories=[str(c) for c in e.get("categories", [])],
-            trust=Trust.CATALOG if reviewed else Trust.UNREVIEWED,
+            trust=Trust.SYSTEM if bundled else Trust.CATALOG if reviewed else Trust.UNREVIEWED,
+            bundled=bundled,
+            platform="tuna" if e.get("platform") == "tuna" else "gnome",
+            capabilities=[str(c) for c in e.get("capabilities", [])] if e.get("platform") == "tuna" else [],
             source_kind="catalog",
             source_name=cat.name,
             git_url=str(src.get("git", "")),

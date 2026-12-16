@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import config as config_mod
-from . import installer, net
+from . import desktop, installer, net, tuna
 from .model import Listing, Release, Trust, shell_matches, version_key
 from .sources import catalog as catalog_mod
 from .sources import ego, gitsource
@@ -31,10 +31,21 @@ class Store:
     cfg: config_mod.Config = field(default_factory=config_mod.load)
     catalogs: list[catalog_mod.Catalog] = field(default_factory=list)
     catalog_errors: list[str] = field(default_factory=list)
+    platform: str = field(default_factory=desktop.detect)  # "gnome" or "tuna"
 
     @property
     def shell_version(self) -> str | None:
+        """GNOME Shell's version, or Tuna's extension API version."""
         return getattr(self.shell, "shell_version", None)
+
+    @property
+    def ego_enabled(self) -> bool:
+        """extensions.gnome.org only has GNOME Shell extensions."""
+        return self.cfg.use_ego and self.platform == desktop.GNOME
+
+    @property
+    def platform_name(self) -> str:
+        return desktop.NAMES[self.platform]
 
     # --- browsing -------------------------------------------------------
 
@@ -55,10 +66,10 @@ class Store:
         seen, own, mirrored = set(), [], []
         for c in self.catalogs:
             for l in c.listings:
-                if l.uuid in seen:
+                if l.uuid in seen or l.platform != self.platform:
                     continue
                 if l.source_kind == "ego":
-                    if self.cfg.use_ego:
+                    if self.ego_enabled:
                         mirrored.append(l)
                     continue
                 seen.add(l.uuid)
@@ -68,13 +79,13 @@ class Store:
 
     def own_listings(self, catalog) -> list[Listing]:
         """A catalog's own extensions: those beyond extensions.gnome.org."""
-        return [l for l in catalog.listings if l.source_kind != "ego"]
+        return [l for l in catalog.listings if l.source_kind != "ego" and l.platform == self.platform]
 
     def find(self, uuid: str) -> Listing | None:
         for l in self.catalog_listings():
             if l.uuid == uuid:
                 return l
-        if self.cfg.use_ego:
+        if self.ego_enabled:
             return ego.info(uuid, self.shell_version)
         return None
 
@@ -91,7 +102,7 @@ class Store:
         return out
 
     def search_ego(self, text: str, page: int = 1, sort: str = "popularity"):
-        if not self.cfg.use_ego:
+        if not self.ego_enabled:
             return [], 0
         return ego.query(text, sort=sort, page=page, shell_version=self.shell_version)
 
@@ -111,10 +122,13 @@ class Store:
             raise installer.InstallError("The catalog didn't publish a checksum for this download.")
         path = net.download_to_file(release.download, sha256=release.sha256, suffix=".zip")
         try:
-            res = installer.install_zip(path, shell_version=self.shell_version,
-                                        allow_unsupported=allow_unsupported,
-                                        stage=self._should_stage(listing.uuid, loaded_uuids),
-                                        expect_uuid=listing.uuid)
+            if listing.platform == desktop.TUNA:
+                res = tuna.install_package(path, expect_id=listing.uuid)
+            else:
+                res = installer.install_zip(path, shell_version=self.shell_version,
+                                            allow_unsupported=allow_unsupported,
+                                            stage=self._should_stage(listing.uuid, loaded_uuids),
+                                            expect_uuid=listing.uuid)
         finally:
             path.unlink(missing_ok=True)
         installer.save_origin(listing.uuid, {
@@ -141,10 +155,13 @@ class Store:
         return res
 
     def install_file(self, path, loaded_uuids: set[str], allow_unsupported: bool = False):
-        insp = installer.inspect_zip(path)
-        res = installer.install_zip(path, shell_version=self.shell_version,
-                                    allow_unsupported=allow_unsupported,
-                                    stage=self._should_stage(insp.uuid, loaded_uuids))
+        if self.platform == desktop.TUNA:
+            res = tuna.install_package(path)
+        else:
+            insp = installer.inspect_zip(path)
+            res = installer.install_zip(path, shell_version=self.shell_version,
+                                        allow_unsupported=allow_unsupported,
+                                        stage=self._should_stage(insp.uuid, loaded_uuids))
         installer.save_origin(res.uuid, {
             "source": "file", "sha256": net.sha256_file(path), "trust": Trust.UNREVIEWED.value,
             "version": str(res.metadata.get("version-name") or res.metadata.get("version") or ""),
@@ -161,7 +178,7 @@ class Store:
             o = origins.get(uuid)
             if not o:
                 continue
-            meta = installer.read_installed_metadata(uuid) or {}
+            meta = (installer.read_installed_metadata(uuid) if self.platform == desktop.GNOME else None) or {}
             name = str(meta.get("name", uuid))
             if o.get("source") == "catalog" and uuid in by_uuid:
                 listing = by_uuid[uuid]
@@ -170,7 +187,7 @@ class Store:
                             or (rel.commit and o.get("commit") and rel.commit != o["commit"]
                                 and rel.version == o.get("version"))):
                     out.append(UpdateInfo(uuid, name, o.get("version", ""), rel.version, "catalog", listing=listing))
-            elif o.get("source") == "git" and o.get("git"):
+            elif o.get("source") == "git" and o.get("git") and self.platform == desktop.GNOME:
                 try:
                     g = gitsource.parse(o["git"], o.get("ref", ""), o.get("subdir", ""))
                     if o.get("kind") == "release" or (not o.get("ref") and o.get("release")):

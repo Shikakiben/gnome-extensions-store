@@ -50,6 +50,43 @@ GNOME Shell, and hides it when extensions.gnome.org is turned off:
  "releases": [{"version": "101", "shell_versions": ["49"], "ego_version_pk": 12345}]}
 ```
 
+## Tuna Desktop extensions
+
+An entry with `"platform": "tuna"` is for Tuna Desktop; without `platform` it's
+a GNOME Shell extension. The app shows only the running desktop's entries, so
+one catalog serves both. `uuid` is the extension's reverse-DNS id. A Tuna
+entry's releases pin a prebuilt package per architecture, which `catalog.py
+build` downloads, checks against its checksum and manifest, and mirrors; it
+also copies the manifest's `capabilities` into the entry so the app can show
+them before downloading. The review notes should say that a reviewer read the
+program, since the automatic checks only validate the manifest.
+
+```json
+{"uuid": "org.example.Clock", "name": "Clock", "platform": "tuna",
+ "summary": "…", "license": "GPL-3.0-or-later", "categories": ["Panel"],
+ "source": {"git": "https://github.com/example/clock"},
+ "review": {"status": "reviewed", "by": "reviewer-name", "date": "2026-12-15",
+            "notes": "Read the program at v2."},
+ "releases": [
+   {"version": "2", "arch": "x86_64", "url": "https://github.com/example/clock/releases/download/v2/org.example.Clock-x86_64.tuna-extension.zip", "sha256": "<hex>"},
+   {"version": "2", "arch": "aarch64", "url": "https://…-aarch64.tuna-extension.zip", "sha256": "<hex>"}]}
+```
+
+In the built `index.json` each release has `arch`, `shell_versions: ["1"]` (the
+Tuna extension API version), `download` and `sha256`. A package is a zip with
+`<id>.toml` and an `<id>/` folder at its top level; the manifest's `exec`
+points inside that folder. See `docs/extensions.md` in tuna-os/tuna-desktop
+for the manifest keys and capabilities.
+
+### Included with Tuna Desktop
+
+Tuna Desktop ships first-party extensions that are off by default. The publish
+workflow reads their manifests from tuna-os/tuna-desktop (`catalog.py
+tuna-snapshot`) and lists them as entries with `"bundled": true` under
+"Included with Tuna Desktop". They have no download: they come with Tuna, so on a
+system that has them the store shows them as part of the system with an on/off
+switch, and on one that doesn't it says to update Tuna Desktop.
+
 Rules the app applies:
 
 - Relative URLs are resolved against the `index.json` URL.
