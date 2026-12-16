@@ -46,7 +46,7 @@ CAPABILITIES = {
 # v1 has none beyond the list above: no input, clipboard, windows or screen.
 
 _TOP_KEYS = {"id", "name", "description", "exec", "api", "capabilities", "license", "url",
-             "gnome-uuid", "supersedes-tray-item"}
+             "gnome-uuid", "supersedes-tray-item", "settings"}
 _TRAY_KEYS = {"id", "title", "process"}
 
 
@@ -108,6 +108,10 @@ def parse_manifest(text: str, *, user: bool = True) -> Manifest:
     for t in d.get("supersedes-tray-item", []) or []:
         if not isinstance(t, dict) or set(t) - _TRAY_KEYS:
             raise InstallError("A supersedes-tray-item entry has keys Tuna doesn't know.")
+    st = d.get("settings")
+    if st is not None and (not isinstance(st, dict) or not isinstance(st.get("schema", ""), str)
+                           or not isinstance(st.get("row", []), list)):
+        raise InstallError("The manifest's [settings] table is malformed.")
     gu = d.get("gnome-uuid", [])
     if not isinstance(gu, list) or not all(isinstance(u, str) for u in gu):
         raise InstallError("gnome-uuid must be a list of GNOME extension ids.")

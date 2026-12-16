@@ -198,3 +198,12 @@ class Bundled(TunaCase):
         self.assertTrue(l.bundled)
         self.assertEqual((l.platform, l.trust.value, l.releases), ("tuna", "system", []))
         self.assertIn("clock@example.org", l.description)
+
+
+class SettingsTable(unittest.TestCase):
+    def test_settings_table_is_accepted(self):
+        from extstore import tuna
+        m = tuna.parse_manifest(
+            'id = "org.example.Clock"\nname = "Clock"\nexec = "org.example.Clock/run"\napi = 1\n'
+            '[settings]\nschema = "org.example.clock"\n[[settings.row]]\nkey = "k"\ntitle = "T"\n')
+        self.assertEqual(m.id, "org.example.Clock")

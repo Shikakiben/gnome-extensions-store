@@ -57,3 +57,26 @@ jobs:
           name: ego-snapshot
           path: ego-snapshot.json
           retention-days: 3
+  tuna-bundled:
+    # Reads tuna-os/tuna-desktop on GitHub, so an outage there shouldn't block a merge.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Read Tuna Desktop's first-party extensions
+        run: python tools/catalog.py tuna-snapshot --out tuna-snapshot.json
+      - name: Build the catalog with them
+        run: |
+          python tools/catalog.py build --out /tmp/site --strict --tuna-snapshot tuna-snapshot.json
+          python - <<'PY'
+          import json
+          idx = json.load(open("/tmp/site/index.json"))
+          sec = [s for s in idx["sections"] if s["id"] == "tuna-first-party"]
+          print(sec)
+          assert sec and sec[0]["uuids"], "no bundled Tuna extensions listed"
+          PY
