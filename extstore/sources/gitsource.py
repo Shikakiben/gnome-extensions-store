@@ -37,6 +37,7 @@ class GitRef:
     repo: str = ""
     ref: str = ""  # branch, tag or commit; "" means latest release or default branch
     subdir: str = ""
+    sha256: str = ""  # for a zip link: the checksum the download must match
 
     @property
     def clone_url(self) -> str:
@@ -89,7 +90,7 @@ KNOWN_GITLAB = {"gitlab.com", "gitlab.gnome.org", "gitlab.freedesktop.org", "sal
 KNOWN_GITEA = {"codeberg.org", "gitea.com", "git.disroot.org", "git.gay"}
 
 
-def parse(url: str, ref: str = "", subdir: str = "") -> GitRef:
+def parse(url: str, ref: str = "", subdir: str = "", sha256: str = "") -> GitRef:
     url = url.strip()
     if not url:
         raise SourceError("Enter a link to a git repository or a zip file.")
@@ -110,7 +111,9 @@ def parse(url: str, ref: str = "", subdir: str = "") -> GitRef:
     parts = [x for x in p.path.split("/") if x]
 
     if p.path.endswith(".zip"):
-        return GitRef(url=url, forge="zip", host=host)
+        return GitRef(url=url, forge="zip", host=host, sha256=sha256)
+    if sha256:  # nothing downstream would check it, so don't install unchecked
+        raise SourceError("This link gives a sha256, but its address isn't a .zip file to check it against.")
 
     def strip_git(name: str) -> str:
         return name[:-4] if name.endswith(".git") else name
@@ -229,8 +232,8 @@ def _archive(gref: GitRef, url: str, commit: str) -> Fetched:
     return _tree_to_fetched(gref, tree, work, commit, "archive")
 
 
-def _release_zip(gref: GitRef, tag: str, name: str, url: str, commit: str) -> Fetched:
-    path = net.download_to_file(url, suffix=".zip")
+def _release_zip(gref: GitRef, tag: str, name: str, url: str, commit: str, sha256: str = "") -> Fetched:
+    path = net.download_to_file(url, sha256=sha256 or None, suffix=".zip")
     f = Fetched(ref=gref, zip_path=path, commit=commit, kind="release", release_tag=tag, asset_name=name)
     # Unpack a copy for the code checks.
     import zipfile
@@ -355,7 +358,7 @@ def fetch_clone(gref: GitRef) -> Fetched:
 
 
 def fetch_zip(gref: GitRef) -> Fetched:
-    out = _release_zip(gref, "", Path(urllib.parse.urlparse(gref.url).path).name, gref.url, "")
+    out = _release_zip(gref, "", Path(urllib.parse.urlparse(gref.url).path).name, gref.url, "", gref.sha256)
     out.kind = "zip"
     return out
 
@@ -377,9 +380,39 @@ def fetch(gref: GitRef) -> Fetched:
             # API limits or a self-hosted forge without an API: fall back to git.
             try:
                 return fetch_clone(gref)
+            except installer.NeedsBuild as build:
+                if isinstance(e, net.RateLimited):
+                    # The clone has only the source; the release zip that would have been
+                    # installed is found through the API, so it's the limit that's in the way.
+                    raise SourceError(f"{e} This repository's source has to be built, so the app "
+                                      "installs its release zip, which it looks up through that API. "
+                                      "Try again once the limit resets.") from build
+                raise
             except SourceError:
                 pass
         raise SourceError(str(e)) from e
+
+
+def latest_release(gref: GitRef) -> str:
+    """Tag of the newest release that carries an extension zip, the one
+    fetch() installs when no ref is given; "" when there is none or the
+    forge has no releases API (update checks, worker thread)."""
+    if gref.forge == "github":
+        rel = _gh_api(f"/repos/{gref.owner}/{gref.repo}/releases/latest")
+        assets, name_key, url_key = rel.get("assets", []), "name", "browser_download_url"
+    elif gref.forge == "gitlab":
+        pid = urllib.parse.quote(f"{gref.owner}/{gref.repo}", safe="")
+        rels = net.fetch_json(f"https://{gref.host}/api/v4/projects/{pid}/releases")
+        rel = rels[0] if isinstance(rels, list) and rels else {}
+        assets, name_key, url_key = (rel.get("assets") or {}).get("links", []), "name", "url"
+    elif gref.forge == "gitea":
+        rel = net.fetch_json(f"https://{gref.host}/api/v1/repos/{gref.owner}/{gref.repo}/releases/latest")
+        assets, name_key, url_key = rel.get("assets", []), "name", "browser_download_url"
+    else:
+        return ""
+    if not isinstance(rel, dict) or not _pick_asset(assets, name_key, url_key, gref.repo):
+        return ""
+    return str(rel.get("tag_name", ""))
 
 
 def latest_commit(gref: GitRef) -> str:

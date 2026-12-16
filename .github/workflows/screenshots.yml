@@ -21,7 +21,7 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install the app's runtime and a virtual display
@@ -30,10 +30,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends xvfb dbus python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 \
             webp-pixbuf-loader adwaita-icon-theme fonts-cantarell git
       - name: Take the screenshots
+        env:
+          # The link and submit screens look up releases through GitHub's API, which allows
+          # 60 requests an hour without a token, shared by everything on the runner's address.
+          EXTSTORE_GITHUB_TOKEN: ${{ github.token }}
         run: |
           /usr/bin/python3 tools/screenshots.py
           /usr/bin/python3 tools/screenshots.py --desktop tuna
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: screenshots
           path: docs/screenshots

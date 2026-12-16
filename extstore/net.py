@@ -28,6 +28,26 @@ class NetError(Exception):
     pass
 
 
+class RateLimited(NetError):
+    """GitHub turned the request down because its hourly limit is used up."""
+
+
+def _rate_limited(url: str, e: urllib.error.HTTPError) -> RateLimited | None:
+    if urllib.parse.urlparse(url).hostname != "api.github.com" or e.code not in (403, 429):
+        return None
+    h = e.headers
+    if h is None or (h.get("X-RateLimit-Remaining") != "0" and not h.get("Retry-After")):
+        return None  # a plain 403: no access, not a limit
+    when = ""
+    try:
+        reset = int(h.get("X-RateLimit-Reset") or 0) or time.time() + int(h.get("Retry-After") or 0)
+        when = " until " + time.strftime("%H:%M", time.localtime(reset))
+    except ValueError:
+        pass
+    signed = "" if os.environ.get("EXTSTORE_GITHUB_TOKEN") else " for requests without an account"
+    return RateLimited(f"GitHub's API limit{signed} is used up{when}.")
+
+
 def run_async(fn, callback=None, *args, **kwargs):
     """Run fn(*args) on the pool and call callback(result, error) on the
     main loop. Without GLib (tests, CLI) the callback runs on the worker."""
@@ -75,7 +95,7 @@ def fetch_bytes(url: str, *, headers: dict | None = None, timeout: int = 30,
         with urllib.request.urlopen(_request(url, headers), timeout=timeout) as resp:
             data = resp.read(limit + 1)
     except urllib.error.HTTPError as e:
-        raise NetError(f"{url} answered {e.code}") from e
+        raise _rate_limited(url, e) or NetError(f"{url} answered {e.code}") from e
     except (urllib.error.URLError, OSError) as e:
         raise NetError(f"Couldn't reach {urllib.parse.urlparse(url).hostname or url}: {e}") from e
     if len(data) > limit:
@@ -138,7 +158,7 @@ def download_to_file(url: str, *, sha256: str | None = None, suffix: str = "") -
         raise
     if sha256 and h.hexdigest().lower() != sha256.lower():
         os.unlink(name)
-        raise NetError("The download doesn't match the checksum its catalog published, so it wasn't installed.")
+        raise NetError("The download doesn't match the checksum it was published with, so it wasn't installed.")
     return Path(name)
 
 

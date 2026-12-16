@@ -19,11 +19,13 @@ app first.
 
 from __future__ import annotations
 
+import re
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
 SCHEME = "gnome-extensions-store"
+SHA256_RE = re.compile(r"[0-9a-fA-F]{64}")
 
 
 @dataclass
@@ -68,7 +70,10 @@ def parse(arg: str) -> LinkAction:
                 z = q["zip"]
                 if urllib.parse.urlparse(z).scheme != "https":
                     raise LinkError("Zip links must use https.")
-                return LinkAction("install-zip", z, sha256=q.get("sha256", ""))
+                sha = q.get("sha256", "")
+                if sha and not SHA256_RE.fullmatch(sha):
+                    raise LinkError("This install link's sha256 isn't a SHA-256 checksum (64 hex digits).")
+                return LinkAction("install-zip", z, sha256=sha.lower())
             raise LinkError("This install link doesn't say what to install.")
         if verb == "extension" and len(parts) >= 2:
             return LinkAction("show", urllib.parse.unquote(parts[1]))

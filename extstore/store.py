@@ -105,7 +105,7 @@ class Store:
         if not self.ego_enabled:
             return [], 0
         if sort == "updated":
-            return ego.query_updated(text), 1
+            return ego.query_updated(text, shell_version=self.shell_version), 1
         return ego.query(text, sort=sort, page=page, shell_version=self.shell_version)
 
     def upgrade_support(self, installed, target: int) -> list[tuple[object, str]]:
@@ -131,8 +131,8 @@ class Store:
     # --- installing (worker thread) ----------------------------------------
 
     def _should_stage(self, uuid: str, loaded_uuids: set[str]) -> bool:
-        """An extension the shell already has in memory can't be swapped while
-        it runs, so updates wait in extension-updates for the next login."""
+        """An extension the shell already has in memory keeps running that code;
+        its new files take effect at the next login."""
         return uuid in loaded_uuids
 
     def install_catalog_release(self, listing: Listing, release: Release, loaded_uuids: set[str],
@@ -210,7 +210,12 @@ class Store:
                 try:
                     g = gitsource.parse(o["git"], o.get("ref", ""), o.get("subdir", ""))
                     if o.get("kind") == "release" or (not o.get("ref") and o.get("release")):
-                        # Followed releases: re-resolve to see whether there's a newer one.
+                        # Installed from a release's zip. A link to one tag stays on it; otherwise
+                        # it follows the newest release, which is what fetch() installs.
+                        tag = "" if o.get("ref") else gitsource.latest_release(g)
+                        if tag and tag != o.get("release"):
+                            out.append(UpdateInfo(uuid, name, o.get("release") or o.get("version", ""),
+                                                  tag, "git", gref=g))
                         continue
                     head = gitsource.latest_commit(g)
                 except (gitsource.SourceError, net.NetError, OSError):

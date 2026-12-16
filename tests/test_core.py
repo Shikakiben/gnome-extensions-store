@@ -70,6 +70,14 @@ class TestLinks(unittest.TestCase):
         link = links.make_install_link("https://github.com/a/b", "main")
         self.assertEqual(links.parse(link).ref, "main")
 
+    def test_zip_link_checksum(self):
+        from extstore import links
+        sha = "AB" * 32
+        a = links.parse(f"gnome-extensions-store://install?zip=https://e.org/x.shell-extension.zip&sha256={sha}")
+        self.assertEqual((a.kind, a.sha256), ("install-zip", sha.lower()))
+        with self.assertRaises(links.LinkError):  # not a checksum: refuse rather than install unchecked
+            links.parse("gnome-extensions-store://install?zip=https://e.org/x.zip&sha256=1234")
+
 
 class TestGitParse(unittest.TestCase):
     def test_parse(self):
@@ -100,10 +108,18 @@ class TestInstaller(Env):
         self.assertTrue((target / "extension.js").exists())
         if shutil.which("glib-compile-schemas"):
             self.assertTrue((target / "schemas" / "gschemas.compiled").exists())
-        # Reinstall replaces cleanly; staging goes to extension-updates.
+        # An update to a running extension replaces its files in place: GNOME Shell
+        # only applies extension-updates/ when the Extensions app is installed.
+        # One left there by an older version is cleared, so it can't come back later.
+        stale = paths.user_updates_dir() / res.uuid
+        stale.mkdir(parents=True)
+        (stale / "metadata.json").write_text("{}")
+        (target / "extension.js").write_text("old")
         res2 = installer.install_zip(z, shell_version="48.1", stage=True)
         self.assertTrue(res2.staged)
-        self.assertTrue((paths.user_updates_dir() / res.uuid / "metadata.json").exists())
+        self.assertEqual(res2.path, target)
+        self.assertNotEqual((target / "extension.js").read_text(), "old")
+        self.assertFalse(stale.exists())
         self.assertEqual([p.name for p in paths.user_extensions_dir().iterdir()], [res.uuid])
         installer.remove_files(res.uuid)
         self.assertFalse(target.exists())
@@ -253,6 +269,82 @@ class TestCatalogAndStore(Env):
         (l,) = st.catalog_listings()
         with self.assertRaises(net.NetError):
             st.install_catalog_release(l, l.releases[0], set())
+
+    def test_zip_link_checksum_is_checked(self):
+        from extstore.sources import gitsource
+        z = self.make_zip()
+        good = hashlib.sha256(z.read_bytes()).hexdigest()
+        self.assertEqual(gitsource.parse("https://e.org/x.shell-extension.zip", sha256=good).sha256, good)
+        with self.assertRaises(gitsource.SourceError):
+            gitsource.fetch(gitsource.GitRef(url=z.as_uri(), forge="zip", sha256="0" * 64))
+        with self.assertRaises(gitsource.SourceError):  # would be cloned, checksum ignored
+            gitsource.parse("https://e.org/download?id=1", sha256=good)
+        f = gitsource.fetch(gitsource.GitRef(url=z.as_uri(), forge="zip", sha256=good))
+        self.assertEqual(f.kind, "zip")
+        f.cleanup()
+
+    def test_release_installs_follow_new_releases(self):
+        from unittest import mock
+        from extstore import installer
+        from extstore.sources import gitsource
+        from extstore.store import Store
+        os.environ["EXTSTORE_DESKTOP"] = "gnome"
+        installer.save_origin("follows@x", {"source": "git", "git": "https://github.com/o/follows", "ref": "",
+                                            "kind": "release", "release": "v1", "commit": "a" * 40})
+        installer.save_origin("pinned@x", {"source": "git", "git": "https://github.com/o/pinned", "ref": "v1",
+                                           "kind": "release", "release": "v1", "commit": "b" * 40})
+        installer.save_origin("current@x", {"source": "git", "git": "https://github.com/o/current", "ref": "",
+                                            "kind": "release", "release": "v2", "commit": "c" * 40})
+        calls = []
+
+        def api(path):
+            calls.append(path)
+            zip_asset = [{"name": "x.shell-extension.zip", "browser_download_url": "https://e.org/x.zip"}]
+            return {"tag_name": "v2", "assets": zip_asset}
+
+        st = Store(shell=type("S", (), {"shell_version": "49"})(),
+                   cfg=type("C", (), {"catalogs": [], "use_ego": False})())
+        with mock.patch.object(gitsource, "_gh_api", side_effect=api):
+            ups = st.find_updates(["follows@x", "pinned@x", "current@x"])
+        self.assertEqual([(u.uuid, u.current, u.available) for u in ups], [("follows@x", "v1", "v2")])
+        self.assertEqual(ups[0].gref.ref, "", "the update installs the newest release again")
+        self.assertNotIn("/repos/o/pinned/releases/latest", calls, "a link to one tag stays on it")
+        with mock.patch.object(gitsource, "_gh_api", return_value={"tag_name": "v3", "assets": []}):
+            self.assertEqual(st.find_updates(["follows@x"]), [], "a release without a zip isn't offered")
+
+    def test_github_rate_limit_is_named(self):
+        import email.message
+        import urllib.error
+        from unittest import mock
+        from extstore import installer, net
+        from extstore.sources import gitsource
+
+        def limited(req, timeout=30):
+            h = email.message.Message()
+            h["X-RateLimit-Remaining"] = "0"
+            h["X-RateLimit-Reset"] = "1797444336"
+            raise urllib.error.HTTPError(req.full_url, 403, "rate limit exceeded", h, None)
+
+        def needs_build(gref):
+            raise installer.NeedsBuild("This repository has to be built before it can run (it has Makefile).")
+
+        g = gitsource.parse("https://github.com/o/r", "v1")
+        with mock.patch.object(net.urllib.request, "urlopen", side_effect=limited), \
+                mock.patch.object(gitsource, "fetch_clone", side_effect=needs_build):
+            with self.assertRaises(net.RateLimited):
+                net.fetch_json("https://api.github.com/repos/o/r")
+            with self.assertRaises(gitsource.SourceError) as cm:
+                gitsource.fetch(g)
+        self.assertIn("API limit", str(cm.exception))
+        self.assertNotIn("Ask its author", str(cm.exception), "the release zip exists; the limit is the problem")
+
+        def forbidden(req, timeout=30):
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", email.message.Message(), None)
+
+        with mock.patch.object(net.urllib.request, "urlopen", side_effect=forbidden), \
+                mock.patch.object(gitsource, "fetch_clone", side_effect=needs_build):
+            with self.assertRaises(installer.NeedsBuild):  # not a limit: the build message stands
+                gitsource.fetch(g)
 
     def test_git_clone_install(self):
         if not shutil.which("git"):
