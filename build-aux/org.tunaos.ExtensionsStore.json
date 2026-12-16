@@ -19,7 +19,8 @@
     "--filesystem=~/.config/dconf:ro",
     "--talk-name=ca.desrt.dconf",
     "--env=DCONF_USER_CONFIG_DIR=.config/dconf",
-    "--env=GSETTINGS_BACKEND=dconf"
+    "--env=GSETTINGS_BACKEND=dconf",
+    "--env=GIO_EXTRA_MODULES=/app/lib/gio/modules"
   ],
   "cleanup": [
     "/include",
@@ -29,6 +30,30 @@
     "*.la"
   ],
   "modules": [
+    {
+      "name": "dconf",
+      "buildsystem": "meson",
+      "config-opts": [
+        "-Dman=false",
+        "-Dbash_completion=false",
+        "-Dvapi=false",
+        "-Dgtk_doc=false"
+      ],
+      "cleanup": [
+        "/bin",
+        "/libexec",
+        "/share/dbus-1",
+        "/lib/systemd"
+      ],
+      "sources": [
+        {
+          "type": "git",
+          "url": "https://gitlab.gnome.org/GNOME/dconf.git",
+          "tag": "51.0",
+          "commit": "264e6598863fc1d9ad6edb4c58d86f82ea669927"
+        }
+      ]
+    },
     {
       "name": "git",
       "buildsystem": "simple",
