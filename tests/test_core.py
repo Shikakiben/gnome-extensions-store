@@ -254,6 +254,40 @@ class TestCatalogAndStore(Env):
         with self.assertRaises(net.NetError):
             st.install_catalog_release(l, l.releases[0], set())
 
+    def test_github_rate_limit_is_named(self):
+        import email.message
+        import urllib.error
+        from unittest import mock
+        from extstore import installer, net
+        from extstore.sources import gitsource
+
+        def limited(req, timeout=30):
+            h = email.message.Message()
+            h["X-RateLimit-Remaining"] = "0"
+            h["X-RateLimit-Reset"] = "1797444336"
+            raise urllib.error.HTTPError(req.full_url, 403, "rate limit exceeded", h, None)
+
+        def needs_build(gref):
+            raise installer.NeedsBuild("This repository has to be built before it can run (it has Makefile).")
+
+        g = gitsource.parse("https://github.com/o/r", "v1")
+        with mock.patch.object(net.urllib.request, "urlopen", side_effect=limited), \
+                mock.patch.object(gitsource, "fetch_clone", side_effect=needs_build):
+            with self.assertRaises(net.RateLimited):
+                net.fetch_json("https://api.github.com/repos/o/r")
+            with self.assertRaises(gitsource.SourceError) as cm:
+                gitsource.fetch(g)
+        self.assertIn("API limit", str(cm.exception))
+        self.assertNotIn("Ask its author", str(cm.exception), "the release zip exists; the limit is the problem")
+
+        def forbidden(req, timeout=30):
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", email.message.Message(), None)
+
+        with mock.patch.object(net.urllib.request, "urlopen", side_effect=forbidden), \
+                mock.patch.object(gitsource, "fetch_clone", side_effect=needs_build):
+            with self.assertRaises(installer.NeedsBuild):  # not a limit: the build message stands
+                gitsource.fetch(g)
+
     def test_git_clone_install(self):
         if not shutil.which("git"):
             self.skipTest("git missing")
