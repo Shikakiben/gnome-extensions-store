@@ -254,6 +254,35 @@ class TestCatalogAndStore(Env):
         with self.assertRaises(net.NetError):
             st.install_catalog_release(l, l.releases[0], set())
 
+    def test_release_installs_follow_new_releases(self):
+        from unittest import mock
+        from extstore import installer
+        from extstore.sources import gitsource
+        from extstore.store import Store
+        os.environ["EXTSTORE_DESKTOP"] = "gnome"
+        installer.save_origin("follows@x", {"source": "git", "git": "https://github.com/o/follows", "ref": "",
+                                            "kind": "release", "release": "v1", "commit": "a" * 40})
+        installer.save_origin("pinned@x", {"source": "git", "git": "https://github.com/o/pinned", "ref": "v1",
+                                           "kind": "release", "release": "v1", "commit": "b" * 40})
+        installer.save_origin("current@x", {"source": "git", "git": "https://github.com/o/current", "ref": "",
+                                            "kind": "release", "release": "v2", "commit": "c" * 40})
+        calls = []
+
+        def api(path):
+            calls.append(path)
+            zip_asset = [{"name": "x.shell-extension.zip", "browser_download_url": "https://e.org/x.zip"}]
+            return {"tag_name": "v2", "assets": zip_asset}
+
+        st = Store(shell=type("S", (), {"shell_version": "49"})(),
+                   cfg=type("C", (), {"catalogs": [], "use_ego": False})())
+        with mock.patch.object(gitsource, "_gh_api", side_effect=api):
+            ups = st.find_updates(["follows@x", "pinned@x", "current@x"])
+        self.assertEqual([(u.uuid, u.current, u.available) for u in ups], [("follows@x", "v1", "v2")])
+        self.assertEqual(ups[0].gref.ref, "", "the update installs the newest release again")
+        self.assertNotIn("/repos/o/pinned/releases/latest", calls, "a link to one tag stays on it")
+        with mock.patch.object(gitsource, "_gh_api", return_value={"tag_name": "v3", "assets": []}):
+            self.assertEqual(st.find_updates(["follows@x"]), [], "a release without a zip isn't offered")
+
     def test_git_clone_install(self):
         if not shutil.which("git"):
             self.skipTest("git missing")
